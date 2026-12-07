@@ -68,6 +68,7 @@ On the PC, join Wi-Fi **`DroneCam-545`** with password **`touchgo545`** (channel
 | `QVGA` 320x240 | ~20 | slow sensor mode |
 | `HVGA` 480x320 | ~17 | encode-limited |
 
+- **Mirroring:** this sensor's default image is mirrored, and a mirrored AprilTag can't be detected. Every mode turns on `set_hmirror(True)` to correct it (checked with the printed tag). If you need a 180° turn, change both `hmirror` and `vflip`, never just one.
 - **Overclock:** the sensor's frame rate scales with `XCLK_MHZ`. 40 MHz is overclocked (the OV3660 is rated ~24 MHz), but the images were checked and are clean. If you ever see torn or garbage frames, set `XCLK_MHZ = 24` (about 30 fps).
 - **Grayscale:** AprilTag detection only uses brightness. Grayscale also gives half-size JPEGs (~2.6 KB per frame).
 - **Idle:** the camera only captures while someone is subscribed or watching.
@@ -82,7 +83,7 @@ On the PC, join Wi-Fi **`DroneCam-545`** with password **`touchgo545`** (channel
 | Bluetooth audio playing | The laptop's Wi-Fi card shares its 2.4 GHz antenna with Bluetooth. | Avoid streaming BT audio during flights (not proven to matter, but it can't help). |
 
 ## USB viewer (tethered, ~2.5 fps)
-Run `python camera/cam_viewer.py` and add `--size`, `--quality`, `--vflip` or `--hmirror` as needed. It stops the hotspot program; press the board's RESET button (or run `mpremote connect COM9 reset`) to go back to Wi-Fi mode.
+Run `python camera/cam_viewer.py` and add `--size`, `--quality`, `--vflip` or `--hmirror` as needed. It stops the hotspot program; press the board's RESET button (or run `mpremote connect COM9 reset`) to go back to Wi-Fi mode. `--hmirror` flips the normal, correct image.
 
 ## Upload / maintenance
 ```
@@ -116,11 +117,11 @@ Tag: **tag36h11, id 0, black square 160 mm**. The board decodes ids 0-9 only.
 
 | Situation | Detection time |
 |---|---|
-| Plain view, no tag | 9 ms (44 fps, age 33 ms) |
+| Plain view, no tag | 6.5 ms (44 fps, age usually 30 ms) |
 | Tracking the tag, 0.4 / 0.6 / 1.0 m, busy floor | 19 / 12 / 10 ms |
-| Tag lost, searching a very busy floor | 40-70 ms, so the rate drops to about 15-25 Hz until it is found |
+| Tag lost, searching a very busy floor | 35-75 ms on most scenes (139 ms on the worst test image), so the rate drops to about 7-25 Hz until it is found |
 
-The busy-floor rows are stored test images. Live tracking of the printed tag is still to be measured.
+The busy-floor rows are stored test images. Live, the printed tag hand-held at about 28 cm (barely fits in view): 22 ms, 38 fps, age up to 80 ms. Live tracking at 60 cm is still to be measured.
 
 **Expected accuracy** (simulated, 160 mm tag, centred and nearly square to the camera, noise and blur added, f = 200 px):
 

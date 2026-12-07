@@ -35,7 +35,7 @@ def open_camera(size="QVGA"):
     return cam, w, h
 
 
-def run(size="QVGA", quality=80, vflip=False, hmirror=False):
+def run(size="QVGA", quality=80, vflip=False, hmirror=True):
     cam, w, h = open_camera(size)
     cam.set_vflip(vflip)
     cam.set_hmirror(hmirror)

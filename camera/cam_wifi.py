@@ -266,7 +266,7 @@ def make_handler(st):
     return handle
 
 
-async def main(size=SIZE, quality=QUALITY, gray=GRAY, xclk_mhz=XCLK_MHZ, vflip=False, hmirror=False,
+async def main(size=SIZE, quality=QUALITY, gray=GRAY, xclk_mhz=XCLK_MHZ, vflip=False, hmirror=True,
                channel=CHANNEL):
     ap = start_ap(channel=channel)
     ip = ap.ifconfig()[0]

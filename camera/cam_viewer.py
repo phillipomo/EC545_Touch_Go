@@ -166,7 +166,7 @@ def main():
 
     port = args.port or find_port()
     print("Starting camera on", port, "...")
-    src = FrameSource(port, args.size, args.quality, args.vflip, args.hmirror)
+    src = FrameSource(port, args.size, args.quality, args.vflip, not args.hmirror)
     if src.wait_frame(0, 10)[1] is None:
         src.close()
         raise SystemExit("No frames from the board. Is cam_usb.py uploaded? "

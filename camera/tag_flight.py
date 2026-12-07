@@ -42,8 +42,10 @@ def lens(w, h):
 def open_camera():
     pins = dict(PINS)
     pins["xclk_freq"] = XCLK_MHZ * 1_000_000
-    return Camera(pixel_format=PixelFormat.GRAYSCALE, frame_size=getattr(FrameSize, SIZE),
-                  fb_count=2, grab_mode=GrabMode.LATEST, **pins)
+    cam = Camera(pixel_format=PixelFormat.GRAYSCALE, frame_size=getattr(FrameSize, SIZE),
+                 fb_count=2, grab_mode=GrabMode.LATEST, **pins)
+    cam.set_hmirror(True)  # the sensor's default image is mirrored: tags can't be read in it
+    return cam
 
 
 def run(seconds=0, verbose=True):

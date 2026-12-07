@@ -78,3 +78,15 @@ class Radio:
         except Exception:
             # MTU too small for the extended packet: fall back to the stock 18 bytes
             self.short_telemetry = True
+
+    def send_tag(self, pkt):
+        """Forward one camera tag packet (20 bytes, built by tagport.ble_pack).
+        Separate from send(): a failure here must never switch telemetry to short mode."""
+        if not self.p.is_connected():
+            return False
+        try:
+            self.p.send(pkt)
+            return True
+        except Exception:
+            self.tag_send_errors = getattr(self, "tag_send_errors", 0) + 1
+            return False

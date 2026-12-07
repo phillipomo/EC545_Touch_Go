@@ -3,6 +3,7 @@
 # Never constructs drone.DRONE, so the closed stock controller never touches the motors.
 # Loop (LOOP_HZ): buttons/kill -> IMU -> attitude -> safety -> angle P -> rate PID -> mixer
 # Telemetry at TELEMETRY_HZ over BLE (laptop droneServer.py shows it, incl. motors).
+# Optional (config.TAG_UART): camera AprilTag packets from UART1 forwarded over BLE (tag_nav/).
 import time
 
 from machine import ADC, I2C, Pin
@@ -44,6 +45,14 @@ def run():
     bat = Battery()
     radio = Radio(C.BLE_NAME)
     safety = Safety()
+    tag = None
+    if getattr(C, "TAG_UART", False):   # camera board on UART1 (tag_nav/); off by default
+        try:
+            import tagport
+            tag = tagport.TagPort(C.TAG_UART_ID, C.TAG_TX, C.TAG_RX, C.TAG_BAUD)
+            print("flight_con: camera UART on, rx", C.TAG_RX, "tx", C.TAG_TX)
+        except Exception as e:          # missing tagport.py etc: fly without it
+            print("flight_con: camera UART disabled -", e)
     print("flight_con: ready. BENCH =", C.BENCH, "| raw accel at rest", acc0)
 
     rate_roll = PID(C.RATE_KP, C.RATE_KI, C.RATE_KD, C.RATE_I_LIMIT, C.OUT_LIMIT)
@@ -135,7 +144,16 @@ def run():
                     u_y *= tpa
                 motors.mix(thr_out, u_r, u_p, u_y)
 
-            # 5) telemetry + status (slow path)
+            # 5) camera: forward each new tag packet to the laptop right away, and give the
+            #    camera our IMU tilt (more accurate than the tilt it could get from the tag)
+            if tag is not None:
+                p = tag.poll()
+                if p is not None:
+                    radio.send_tag(tagport.ble_pack(p))
+                if n % C.TAG_ATT_EVERY == 0:
+                    tag.send_attitude(att.roll, att.pitch, time.ticks_ms())
+
+            # 6) telemetry + status (slow path)
             n += 1
             hz_count += 1
             if time.ticks_diff(time.ticks_ms(), hz_t) >= 1000:
@@ -151,7 +169,7 @@ def run():
                     print("flight_con:", STATE_NAMES[safety.state], "-", safety.reason)
                     last_reason = safety.reason
 
-            # 6) hold the loop rate
+            # 7) hold the loop rate
             t_next = time.ticks_add(t_next, period)
             wait = time.ticks_diff(t_next, time.ticks_us())
             if wait > 0:

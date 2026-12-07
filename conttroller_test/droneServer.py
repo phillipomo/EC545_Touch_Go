@@ -113,6 +113,13 @@ class Link:
             return self.sticks
 
     def _store(self, pkt: bytes):
+        # camera tag pose forwarded by the drone (tag_nav/): 20 bytes starting 'T'.
+        # Telemetry is 18 or 36 bytes, so the length alone keeps the two apart.
+        if len(pkt) == 20 and pkt[0] == 0x54:
+            cb = getattr(self, "tag_callback", None)
+            if cb is not None:
+                cb(pkt, time.monotonic())
+            return
         if len(pkt) < 18:
             return
         state = decode(pkt)

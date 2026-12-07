@@ -6,7 +6,7 @@
 #   sticks: -100..100, same 8-byte packet as the stock controller
 
 # ---------------------------------------------------------------- safety
-BENCH = False            # True: main.py runs everything but NEVER arms the motors.
+BENCH = True            # True: main.py runs everything but NEVER arms the motors.
                         # Set False only after bench_imu.py and bench_motors.py pass.
 BLE_NAME = "pyDrone"    # same name, so the laptop scripts find it
 
@@ -108,3 +108,13 @@ LAND_RAMP_PER_S = 0.25          # auto-land: throttle fraction removed per secon
 BAT_LOW_V = 3.2
 BAT_LOW_S = 2.0                 # must stay low this long (ignores sag spikes)
 I2C_MAX_ERRORS = 5              # consecutive IMU read failures -> motors cut
+
+# ---------------------------------------------------------------- camera board (tag_nav/)
+# AprilTag pose from the ESP32-S3 CAM board over UART1, forwarded to the laptop over BLE.
+# Needs tagport.py on the drone (mpremote fs cp ../tag_nav/drone/tagport.py :tagport.py).
+TAG_UART = True                # off: main.py never touches the UART
+TAG_UART_ID = 1
+TAG_TX = 17                     # drone TX -> CAM GPIO41 (RX)
+TAG_RX = 18                     # drone RX <- CAM GPIO14 (TX)
+TAG_BAUD = 115200
+TAG_ATT_EVERY = 2                # send roll/pitch to the camera every Nth loop (2 = 125 Hz)

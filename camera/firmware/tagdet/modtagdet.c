@@ -4,6 +4,7 @@
 //   tagdet.frame()             newest camera frame (the camera must be initialised, GRAYSCALE)
 //   tagdet.process(buf, w, h)  any 8-bit gray buffer
 //   tagdet.reset()             forget the track
+//   tagdet.exposure()          exposure time / frame time
 //   tagdet.profile()           [(stage, us), ...] of the last search
 //
 // frame()/process() return None if no frame arrived, else a tuple:
@@ -118,12 +119,24 @@ static mp_obj_t tagdet_profile(void) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_0(tagdet_profile_obj, tagdet_profile);
 
+// Exposure time as a fraction of the frame time (OV3660 registers). A few ms of I2C: call ~1/s.
+static mp_obj_t tagdet_exposure(void) {
+    sensor_t *s = esp_camera_sensor_get();
+    if (!s || !s->get_reg || s->id.PID != OV3660_PID) return mp_const_none;
+    int a = s->get_reg(s, 0x3500, 0x0f), b = s->get_reg(s, 0x3501, 0xff), c = s->get_reg(s, 0x3502, 0xff);
+    int vh = s->get_reg(s, 0x380e, 0xff), vl = s->get_reg(s, 0x380f, 0xff);
+    if (a < 0 || b < 0 || c < 0 || vh < 0 || vl < 0 || !(vh | vl)) return mp_const_none;
+    return mp_obj_new_float((float)(a << 12 | b << 4 | c >> 4) / (vh << 8 | vl));
+}
+static MP_DEFINE_CONST_FUN_OBJ_0(tagdet_exposure_obj, tagdet_exposure);
+
 static const mp_rom_map_elem_t tagdet_globals_table[] = {
     {MP_ROM_QSTR(MP_QSTR___name__), MP_ROM_QSTR(MP_QSTR_tagdet)},
     {MP_ROM_QSTR(MP_QSTR_init), MP_ROM_PTR(&tagdet_init_obj)},
     {MP_ROM_QSTR(MP_QSTR_process), MP_ROM_PTR(&tagdet_process_obj)},
     {MP_ROM_QSTR(MP_QSTR_frame), MP_ROM_PTR(&tagdet_frame_obj)},
     {MP_ROM_QSTR(MP_QSTR_profile), MP_ROM_PTR(&tagdet_profile_obj)},
+    {MP_ROM_QSTR(MP_QSTR_exposure), MP_ROM_PTR(&tagdet_exposure_obj)},
     {MP_ROM_QSTR(MP_QSTR_reset), MP_ROM_PTR(&tagdet_reset_obj)},
 };
 static MP_DEFINE_CONST_DICT(tagdet_globals, tagdet_globals_table);

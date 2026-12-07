@@ -1,11 +1,12 @@
 # drone_link.py: runs ON the ESP32-S3-CAM. Sends pose packets to the drone over
 # UART, in the layout of tag_nav/PROTOCOL.md.
 #
-#   UART1, TX = GPIO14, RX = GPIO41 (RX unused for now), 115200 8N1, 3.3 V logic.
+#   UART1, TX = GPIO14, RX = GPIO41 (drone attitude, read by attitude_rx.py), 115200 8N1, 3.3 V logic.
 #   Nothing but packets goes out on UART1; debug text stays on USB.
 #
 # Packet (23 bytes, little-endian), one per processed frame:
-#   0-1 sync 0xAA 0x55 | 2 version=1 | 3 flags (bit0 tag found+pose valid, bit1 >1 tag)
+#   0-1 sync 0xAA 0x55 | 2 version=1 | 3 flags (bit0 tag found+pose valid, bit1 >1 tag,
+#     bit2 tilt taken from the tag: no fresh drone attitude)
 #   4-5 seq u16 | 6-7 age_ms u16 | 8 tag_id u8 | 9 quality u8
 #   10-15 x_mm, y_mm, z_mm i16 (camera position in the tag frame)
 #   16-17 yaw i16 (centidegrees) | 18-21 reserved, always 0 | 22 checksum = sum(bytes 2..21) & 0xFF
@@ -25,6 +26,7 @@ BAUD = 115200
 VERSION = 1
 FLAG_FOUND = 0x01
 FLAG_MULTI = 0x02
+FLAG_TAG_TILT = 0x04
 PACKET_LEN = 23
 _FMT = "<BBHHBBhhhhhh"  # bytes 2..21
 
@@ -36,17 +38,19 @@ def _i16(v):
 
 class DroneLink:
     def __init__(self, uart_id=UART_ID, tx=TX_PIN, rx=RX_PIN, baud=BAUD):
-        self.uart = UART(uart_id, baud, bits=8, parity=None, stop=1, tx=tx, rx=rx)
+        self.uart = UART(uart_id, baud, bits=8, parity=None, stop=1, tx=tx, rx=rx, rxbuf=1024)
         self.seq = 0
         self.buf = bytearray(PACKET_LEN)
         self.buf[0] = 0xAA
         self.buf[1] = 0x55
 
     def send(self, age_ms, found=False, multi=False, tag_id=0, quality=0,
-             x=0, y=0, z=0, yaw=0):
+             x=0, y=0, z=0, yaw=0, tag_tilt=False):
         """x/y/z in mm, yaw in centidegrees. Call once per processed frame,
         also when no tag was found (found=False zeroes the pose fields)."""
-        flags = (FLAG_FOUND if found else 0) | (FLAG_MULTI if multi else 0)
+        flags = (FLAG_FOUND | (FLAG_MULTI if multi else 0)) if found else 0
+        if found and tag_tilt:
+            flags |= FLAG_TAG_TILT
         if not found:
             tag_id = quality = x = y = z = yaw = 0
         age = 0 if age_ms < 0 else 65535 if age_ms > 65535 else int(age_ms)

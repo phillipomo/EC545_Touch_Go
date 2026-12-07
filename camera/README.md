@@ -15,7 +15,8 @@ The board is an ESP32-S3 (8 MB flash, 8 MB octal PSRAM) with an **OV3660** senso
 | `tag_view.py` | PC | The page behind `--view`: tag outline, position, jitter, zero button, distance calibration |
 | `tagcore_pc.py` | PC | The board's detector on the PC (`firmware/tagcore.dll`) |
 | `test_tagcore.py` | PC | Tests the board's detector against ground truth and pupil-apriltags |
-| `tilt.py` / `test_tilt.py` | board / PC | Camera position using the drone's IMU tilt, and its test. Not connected to the UART yet |
+| `tilt.py` / `test_tilt.py` | board / PC | Camera position using the drone's IMU tilt, and its test |
+| `attitude_rx.py` / `test_attitude_rx.py` | board / PC | Receives the drone's roll/pitch on GPIO41, and its test |
 | `make_tag_pdf.py` | PC | Makes the printable tag |
 | `tag_pose.py` | PC | pupil-apriltags detection + camera pose in the spec's tag frame + packet encoder; live tool |
 | `test_tag_pose.py` | PC | Checks the pose conventions against the spec's sanity checks with rendered tags |
@@ -37,7 +38,7 @@ PC tools that need pupil-apriltags/OpenCV use the Python 3.13 venv in `camera/.v
 - **Switch modes:** `mpremote connect COM9 exec "f=open('mode.txt','w'); f.write('fake'); f.close()" + reset` (write `wifi` instead to switch back). Close the file: without `f.close()` MicroPython saves an empty file.
 - **Rescue:** hold **BOOT** while pressing RESET to force `wifi` mode for that boot.
 - **Fake pattern** (20 s cycle): x = 200 sin(2πt/8) mm, y = 150 cos(2πt/8) mm, z = 1000 + 300 sin(2πt/20) mm, yaw = 30° sin(2πt/12), tag 0, quality 100, age 30 ms. The last 2 s of every 10 s send "no tag" (flags 0, pose 0).
-- **UART wiring:** board GPIO14 (TX) → drone RX, board GPIO41 (RX) ← drone TX (unused for now), plus a shared GND. 115200 8N1, 3.3 V.
+- **UART wiring:** board GPIO14 (TX) → drone GPIO18, board GPIO41 (RX) ← drone GPIO17 (roll/pitch), plus a shared GND. 115200 8N1, 3.3 V.
   - These numbers are for the **camera board**. On the drone's own board GPIO41 drives motor M4, so never wire anything to it there.
   - The loopback test ran inside the chip, so the physical pins are untested. Check that the pads are labelled with GPIO numbers before soldering.
   - Packets were checked byte-for-byte against the spec's reference code using the UART's internal loopback.
@@ -128,7 +129,7 @@ The busy-floor rows are stored test images. Live tracking of the printed tag is 
 | 0.6 m | 6 / 17 mm | under 1 mm |
 | 1.0 m | 30 / 80 mm | about 1 mm |
 
-- Planned (spec v1.1): the drone sends its IMU roll/pitch to GPIO41 and `tilt.py` uses that instead of the tag's tilt. With 0.5 deg of IMU error, `test_tilt.py` gives 7 mm at 0.6 m and 10 mm at 1.0 m. The packet decoder isn't written yet.
+- **In flight the tilt comes from the drone's IMU** (GPIO41, spec v1.1 in `tag_nav/PROTOCOL.md`): `attitude_rx.py` matches it to the moment the tag was exposed and `tilt.py` applies it. If it is over 50 ms old, the tag's tilt is used and flag bit 2 is set. With 0.5 deg of IMU error, `test_tilt.py` gives 7 mm at 0.6 m and 10 mm at 1.0 m.
 - Height and yaw are good at both. The x/y error comes from estimating tilt off a small tag, so **hover at about 0.6 m** first.
 - The controller should low-pass x/y before differentiating them for velocity.
 - Detection is reliable up to 1 m and drops to about 90 % of frames at 1.5 m.
@@ -142,7 +143,7 @@ mpremote connect COM9 fs cp camera/calib.json :calib.json        (after calibrat
 mpremote connect COM9 bootloader
 esptool --chip esp32s3 --port COMx write-flash 0x10000 camera/firmware/touchgo_cam_app.bin
 ```
-`COMx` is the new port that appears in bootloader mode (`mpremote connect list`). Press RESET afterwards, then upload `cam_usb.py`, `drone_link.py`, `tag_flight.py` and `main.py`.
+`COMx` is the new port that appears in bootloader mode (`mpremote connect list`). Press RESET afterwards, then upload `cam_usb.py`, `drone_link.py`, `attitude_rx.py`, `tilt.py`, `tag_flight.py` and `main.py`.
 To go back, write `backup/micropython_camera_api_v0.6.2_stock.bin` at address 0.
 
 ## Rebuilding the firmware

@@ -1,0 +1,4 @@
+.venv/
+__pycache__/
+# 8 MB factory firmware dump: keep locally, don't commit
+backup/

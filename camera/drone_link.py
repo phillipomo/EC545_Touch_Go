@@ -1,14 +1,14 @@
 # drone_link.py: runs ON the ESP32-S3-CAM. Sends pose packets to the drone over
-# UART, following "Camera -> drone data spec (v1)".
+# UART, in the layout of tag_nav/PROTOCOL.md.
 #
-#   UART1, TX = GPIO14, RX = GPIO38 (RX unused for now), 115200 8N1, 3.3 V logic.
+#   UART1, TX = GPIO14, RX = GPIO41 (RX unused for now), 115200 8N1, 3.3 V logic.
 #   Nothing but packets goes out on UART1; debug text stays on USB.
 #
 # Packet (23 bytes, little-endian), one per processed frame:
 #   0-1 sync 0xAA 0x55 | 2 version=1 | 3 flags (bit0 tag found+pose valid, bit1 >1 tag)
 #   4-5 seq u16 | 6-7 age_ms u16 | 8 tag_id u8 | 9 quality u8
 #   10-15 x_mm, y_mm, z_mm i16 (camera position in the tag frame)
-#   16-21 yaw, roll, pitch i16 (centidegrees) | 22 checksum = sum(bytes 2..21) & 0xFF
+#   16-17 yaw i16 (centidegrees) | 18-21 reserved, always 0 | 22 checksum = sum(bytes 2..21) & 0xFF
 #
 # Fake mode (spec "send us fake packets early"): run_fake() sends slowly changing
 # values so the drone side can test wiring and parsing before detection works.
@@ -20,7 +20,7 @@ from machine import UART
 
 UART_ID = 1
 TX_PIN = 14
-RX_PIN = 38  # note: has an external pull-up on this board (SD-card CMD line)
+RX_PIN = 41  # camera board only! On the DRONE board GPIO41 drives motor M4.
 BAUD = 115200
 VERSION = 1
 FLAG_FOUND = 0x01
@@ -43,17 +43,17 @@ class DroneLink:
         self.buf[1] = 0x55
 
     def send(self, age_ms, found=False, multi=False, tag_id=0, quality=0,
-             x=0, y=0, z=0, yaw=0, roll=0, pitch=0):
-        """x/y/z in mm, yaw/roll/pitch in centidegrees. Call once per processed frame,
+             x=0, y=0, z=0, yaw=0):
+        """x/y/z in mm, yaw in centidegrees. Call once per processed frame,
         also when no tag was found (found=False zeroes the pose fields)."""
         flags = (FLAG_FOUND if found else 0) | (FLAG_MULTI if multi else 0)
         if not found:
-            tag_id = quality = x = y = z = yaw = roll = pitch = 0
+            tag_id = quality = x = y = z = yaw = 0
         age = 0 if age_ms < 0 else 65535 if age_ms > 65535 else int(age_ms)
         q = 0 if quality < 0 else 255 if quality > 255 else int(quality)
         b = self.buf
         struct.pack_into(_FMT, b, 2, VERSION, flags, self.seq, age, tag_id & 0xFF, q,
-                         _i16(x), _i16(y), _i16(z), _i16(yaw), _i16(roll), _i16(pitch))
+                         _i16(x), _i16(y), _i16(z), _i16(yaw), 0, 0)
         s = 0
         for i in range(2, 22):
             s += b[i]
@@ -71,7 +71,7 @@ def decode(pkt):
         return None
     v = struct.unpack(_FMT, pkt[2:22])
     keys = ("version", "flags", "seq", "age_ms", "tag_id", "quality",
-            "x_mm", "y_mm", "z_mm", "yaw_cdeg", "roll_cdeg", "pitch_cdeg")
+            "x_mm", "y_mm", "z_mm", "yaw_cdeg", "reserved1", "reserved2")
     return dict(zip(keys, v))
 
 

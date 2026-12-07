@@ -1,6 +1,6 @@
 """Checks tag_pose.py against the spec's sanity checks using synthetic images:
 the official tag36h11 id 0 is rendered through a pinhole camera at known poses,
-then detected with pupil-apriltags and converted to the spec's tag frame.
+then detected (board code if built, else pupil-apriltags) and converted to the spec's tag frame.
 
     .venv/Scripts/python test_tag_pose.py
 """
@@ -16,12 +16,13 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from tag_pose import TagPose, encode_packet  # noqa: E402
+from tag_pose import best_tag_pose, encode_packet  # noqa: E402
 
 W, H = 240, 176  # the resolution the camera streams
 K = np.array([[200.0, 0, 120], [0, 200.0, 88], [0, 0, 1]])
 TAG = 0.20  # black-square edge, m
 SS = 4  # render supersampling
+LENS_BLUR = 0.6  # px
 
 
 def official_tag():
@@ -46,7 +47,7 @@ def R_cam(yaw_deg=0.0, tilt_right_deg=0.0, tilt_up_deg=0.0):
     return Rz @ base @ Rx @ Ry
 
 
-def render(p, R_ct, floor=150):
+def render(p, R_ct, floor=150):  # floor: gray level or an HxW image
     tag = official_tag()
     S = 40  # px per tag cell in the source
     margin = 2  # extra white cells of paper around the tag image
@@ -59,10 +60,15 @@ def render(p, R_ct, floor=150):
     R_tc = R_ct.T
     t_tc = -R_ct.T @ np.asarray(p, float)
     Ks = K.copy(); Ks[:2] *= SS
+    Ks[:2, 2] += (SS - 1) / 2  # pixel centres at integers, as in OpenCV
     Hm = Ks @ np.column_stack([R_tc[:, 0], R_tc[:, 1], t_tc]) @ A
-    big = cv2.warpPerspective(src, Hm, (W * SS, H * SS), flags=cv2.INTER_LINEAR,
-                              borderMode=cv2.BORDER_CONSTANT, borderValue=floor)
-    return cv2.resize(big, (W, H), interpolation=cv2.INTER_AREA)
+    if np.isscalar(floor):
+        floor = np.full((H, W), floor, np.uint8)
+    big = cv2.resize(floor, (W * SS, H * SS), interpolation=cv2.INTER_LINEAR)
+    big = cv2.warpPerspective(src, Hm, (W * SS, H * SS), dst=big, flags=cv2.INTER_LINEAR,
+                              borderMode=cv2.BORDER_TRANSPARENT)
+    img = cv2.resize(big, (W, H), interpolation=cv2.INTER_AREA)
+    return cv2.GaussianBlur(img, (0, 0), LENS_BLUR)  # no real lens is perfectly sharp
 
 
 def angdiff(a, b):
@@ -73,7 +79,8 @@ def main():
     calib = os.path.join(tempfile.mkdtemp(), "calib.json")
     with open(calib, "w") as f:
         json.dump({"width": W, "height": H, "K": K.tolist(), "dist": [0, 0, 0, 0, 0]}, f)
-    tp = TagPose(TAG, W, H, calib_path=calib)
+    tp = best_tag_pose(TAG, W, H, calib_path=calib)
+    print("detector:", tp.name)
     assert tp.calibrated
 
     cases = [  # (description, position m, yaw, tilt about image-right, tilt about image-up)

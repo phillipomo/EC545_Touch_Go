@@ -6,13 +6,20 @@ The board is an ESP32-S3 (8 MB flash, 8 MB octal PSRAM) with an **OV3660** senso
 
 | File | Where it runs | Role |
 |---|---|---|
-| `main.py` | board | Boot program: runs the mode in `mode.txt` (`wifi` or `fake`, see below) |
+| `main.py` | board | Boot program: runs the mode in `mode.txt` (`wifi`, `tag` or `fake`, see below) |
+| `tag_flight.py` | board | **Flight mode**: detects the tag on the board, sends its pose to the drone, Wi-Fi off |
+| `firmware/` | board | Custom MicroPython with the `tagdet` AprilTag module, and a ready-to-flash image |
 | `cam_wifi.py` | board | Hotspot + UDP feed + MJPEG browser preview (bench debugging) |
-| `drone_link.py` | board | Pose packets to the drone on UART1 per "Camera -> drone data spec (v1)", plus the fake-packet generator |
-| `dronecam.py` | PC | UDP receiver (`DroneCam().wait()` gives the newest frame), link tester, `--view` live view |
+| `drone_link.py` | board | Pose packets to the drone on UART1 in the `tag_nav/PROTOCOL.md` layout, plus the fake-packet generator |
+| `dronecam.py` | PC | UDP receiver (`DroneCam().wait()` gives the newest frame), link tester, `--view` live view with tag readout |
+| `tag_view.py` | PC | The page behind `--view`: tag outline, position, jitter, zero button, distance calibration |
+| `tagcore_pc.py` | PC | The board's detector on the PC (`firmware/tagcore.dll`) |
+| `test_tagcore.py` | PC | Tests the board's detector against ground truth and pupil-apriltags |
+| `tilt.py` / `test_tilt.py` | board / PC | Camera position using the drone's IMU tilt, and its test. Not connected to the UART yet |
+| `make_tag_pdf.py` | PC | Makes the printable tag |
 | `tag_pose.py` | PC | pupil-apriltags detection + camera pose in the spec's tag frame + packet encoder; live tool |
 | `test_tag_pose.py` | PC | Checks the pose conventions against the spec's sanity checks with rendered tags |
-| `tags/` | - | Official tag36h11 id 0 image (print this one; OpenCV's generated version differs) |
+| `tags/` | - | **Print `tag36h11_id0_160mm_letter.pdf`** (US Letter, 100 % scale). OpenCV's generated "tag 0" is a different pattern |
 | `cam_usb.py` | board | Pin map + streaming frames over USB (slow, for bench use) |
 | `cam_viewer.py` | PC | USB viewer: starts `cam_usb` and shows it at http://localhost:8080 |
 | `backup/` | - | Full 8 MB dump of the factory firmware, git-ignored |
@@ -24,19 +31,21 @@ PC tools that need pupil-apriltags/OpenCV use the Python 3.13 venv in `camera/.v
 | Mode | What runs | Wi-Fi |
 |---|---|---|
 | `wifi` (default) | `cam_wifi`: video streaming for the bench | on (hotspot) |
+| `tag` | `tag_flight.run()`: real tag detection, pose packets on UART1 | **off** |
 | `fake` | `drone_link.run_fake()`: fake pose packets on UART1 at ~31 Hz for drone-side wiring tests | **off** |
 
 - **Switch modes:** `mpremote connect COM9 exec "f=open('mode.txt','w'); f.write('fake'); f.close()" + reset` (write `wifi` instead to switch back). Close the file: without `f.close()` MicroPython saves an empty file.
 - **Rescue:** hold **BOOT** while pressing RESET to force `wifi` mode for that boot.
 - **Fake pattern** (20 s cycle): x = 200 sin(2πt/8) mm, y = 150 cos(2πt/8) mm, z = 1000 + 300 sin(2πt/20) mm, yaw = 30° sin(2πt/12), tag 0, quality 100, age 30 ms. The last 2 s of every 10 s send "no tag" (flags 0, pose 0).
-- **UART wiring:** board GPIO14 (TX) → drone RX, board GPIO38 (RX) ← drone TX (unused for now), plus a shared GND. 115200 8N1, 3.3 V.
-  - GPIO38 has a pull-up on this board (probably the SD-card CMD line). That's fine for UART RX, but don't use an SD card.
+- **UART wiring:** board GPIO14 (TX) → drone RX, board GPIO41 (RX) ← drone TX (unused for now), plus a shared GND. 115200 8N1, 3.3 V.
+  - These numbers are for the **camera board**. On the drone's own board GPIO41 drives motor M4, so never wire anything to it there.
+  - The loopback test ran inside the chip, so the physical pins are untested. Check that the pads are labelled with GPIO numbers before soldering.
   - Packets were checked byte-for-byte against the spec's reference code using the UART's internal loopback.
 
 ## Wi-Fi hotspot (default at power-up)
 On the PC, join Wi-Fi **`DroneCam-545`** with password **`touchgo545`** (channel 11). This network has no internet access.
 
-- **Watch it:** run `python camera/dronecam.py --view`. It opens http://localhost:8081, which shows the UDP feed in your browser (measured 41.5 fps) and needs no extra packages.
+- **Watch it:** run `python camera/dronecam.py --view`. It opens http://localhost:8081 with the video, the tag outline and the measured position. Add `--no-tags` for plain video (measured 41.5 fps, no extra packages).
 - **Tracker feed (use this for AprilTags):** UDP port 5005. Each frame is one datagram, and lost frames are skipped, so there are no TCP stalls.
   ```python
   from dronecam import DroneCam      # camera/dronecam.py
@@ -94,19 +103,53 @@ mpremote connect COM9 reset
 esptool --port COMx write-flash 0 camera/backup/esp32s3cam_factory_8MB.bin
 ```
 
-## Tag pose (pupil-apriltags, PC side for now)
-`tag_pose.py` turns detections into what the spec asks for: the camera's position in the tag frame, p = -R^T t (X = tag right, Y = tag top, Z = up), plus the spec's yaw.
-- **Live:** join DroneCam-545, then run `.venv/Scripts/python tag_pose.py --tag-size <black-square edge in m> [--show]`.
-- **Uncalibrated for now:** until `calib.json` exists, intrinsics come from a guessed 62° horizontal FOV, so distances will be off.
-- **Self-test:** `.venv/Scripts/python test_tag_pose.py`. It renders the official tag at known poses and checks the spec's sanity rules. Measured: directions and yaw are correct, z is within 0.7%, and yaw within 0.4°.
+## Tag detection
+Tag: **tag36h11, id 0, black square 160 mm**. The board decodes ids 0-9 only.
 
-**Accuracy limit to discuss with the drone team.** From a small tag seen nearly face-on, the tilt (R) is weakly measurable. p = -R^T t multiplies that tilt error by the height, and it's worst when the camera is centred above the tag. Simulated x/y error over random poses (≤5° tilt, 240x176, f = 200 px):
+**Check accuracy with the live view** (`wifi` mode, `python camera/dronecam.py --view`):
+1. Calibrate once: face the tag squarely from a tape-measured 60 cm (lens to paper), type the distance, press Calibrate. This writes `calib.json`.
+2. Check the height at 40 and 100 cm.
+3. Press "Zero here", slide the camera 10 cm along a ruler without tilting it, and read "from zero".
 
-| Tag, height | Tilt from the tag (spec v1) | Tilt from the drone's IMU |
+**Speed on the board** (measured 2026-12-07; target is 25 Hz and age under 60 ms):
+
+| Situation | Detection time |
+|---|---|
+| Plain view, no tag | 9 ms (44 fps, age 33 ms) |
+| Tracking the tag, 0.4 / 0.6 / 1.0 m, busy floor | 19 / 12 / 10 ms |
+| Tag lost, searching a very busy floor | 40-70 ms, so the rate drops to about 15-25 Hz until it is found |
+
+The busy-floor rows are stored test images. Live tracking of the printed tag is still to be measured.
+
+**Expected accuracy** (simulated, 160 mm tag, centred and nearly square to the camera, noise and blur added, f = 200 px):
+
+| Height | x/y error, typical / worst 10 % | If the tilt were known from an IMU |
 |---|---|---|
-| 0.20 m, 1.0 m | median 22 mm, worst 10% 56 mm | ~1 mm (+ IMU error: ~17 mm per degree at 1 m) |
-| 0.20 m, 1.5 m | median 40 mm, worst 10% 144 mm | ~1 mm |
-| 0.15 m, 2.0 m | median 60 mm, worst 10% 394 mm | ~3 mm |
-| 0.40 m, 1.0 m | median 15 mm, worst 10% 46 mm | ~2 mm |
+| 0.6 m | 6 / 17 mm | under 1 mm |
+| 1.0 m | 30 / 80 mm | about 1 mm |
 
-Also, below about 0.5 m a 0.2 m tag no longer fits in the view (about 0.35 m tall at 0.4 m), so the final descent needs a smaller second tag.
+- Planned (spec v1.1): the drone sends its IMU roll/pitch to GPIO41 and `tilt.py` uses that instead of the tag's tilt. With 0.5 deg of IMU error, `test_tilt.py` gives 7 mm at 0.6 m and 10 mm at 1.0 m. The packet decoder isn't written yet.
+- Height and yaw are good at both. The x/y error comes from estimating tilt off a small tag, so **hover at about 0.6 m** first.
+- The controller should low-pass x/y before differentiating them for velocity.
+- Detection is reliable up to 1 m and drops to about 90 % of frames at 1.5 m.
+- Below about 0.35 m the tag starts to leave the view.
+- **pupil-apriltags is less accurate than the board's detector.** It bundles an older AprilTag library: on a tag squared up with the image its corners are off by up to 0.2 px, against about 0.05 px. The PC tools therefore use the board's code when `firmware/tagcore.dll` is built, and pupil-apriltags otherwise.
+
+## Flashing the tag firmware
+Only the app is replaced, so the files on the board stay.
+```
+mpremote connect COM9 fs cp camera/calib.json :calib.json        (after calibrating)
+mpremote connect COM9 bootloader
+esptool --chip esp32s3 --port COMx write-flash 0x10000 camera/firmware/touchgo_cam_app.bin
+```
+`COMx` is the new port that appears in bootloader mode (`mpremote connect list`). Press RESET afterwards, then upload `cam_usb.py`, `drone_link.py`, `tag_flight.py` and `main.py`.
+To go back, write `backup/micropython_camera_api_v0.6.2_stock.bin` at address 0.
+
+## Rebuilding the firmware
+`firmware/build.ps1` (Windows, ESP-IDF 5.5.2) expects these in `C:/esp/touchgo`:
+- `micropython` v1.27.0 + `firmware/micropython-windows.patch` (with the `micropython-lib` and `berkeley-db-1.xx` submodules)
+- `micropython-camera-API` v0.6.2 (with submodules) and `mp_jpeg` (7215ab1)
+- `apriltag` v3.4.5 + `firmware/apriltag-esp32.patch` (hot loops in single precision)
+- `mpycross`: `pip install --target C:/esp/touchgo/mpycross mpy-cross==1.27.0.post2`
+
+`sh firmware/build_host.sh` builds the same detector for the PC.

@@ -71,6 +71,7 @@ def yaw_roll_pitch(R_ct):
 
 
 class TagPose:
+    name = "pupil-apriltags"
     """Detect tag(s) with pupil-apriltags and return the camera pose in the tag frame."""
 
     def __init__(self, tag_size_m, width, height, family="tag36h11", target_id=0,
@@ -95,7 +96,7 @@ class TagPose:
         if not tgt:
             return None, dets
         d = max(tgt, key=lambda d: d.decision_margin)
-        img_pts = d.corners.astype(np.float64).reshape(-1, 1, 2)
+        img_pts = d.corners.astype(np.float64).reshape(-1, 1, 2) - 0.5  # apriltag -> OpenCV pixel centres
         # IPPE_SQUARE wants (-s,s), (s,s), (s,-s), (-s,-s): reorder ours to match.
         order = [3, 2, 1, 0]
         ok, rvec, tvec = cv2.solvePnP(self.obj[order], img_pts[order], self.K, self.dist,
@@ -107,10 +108,20 @@ class TagPose:
         yaw, about_right, about_up = yaw_roll_pitch(R_ct)
         return {
             "tag_id": d.tag_id, "quality": d.decision_margin, "multi": len(dets) > 1,
+            "t": tvec.reshape(3),  # tag centre in the camera frame (right, down, forward), m
             "x": p[0], "y": p[1], "z": p[2], "yaw": yaw,
             "tilt_about_right": about_right, "tilt_about_up": about_up,
             "corners": d.corners, "center": d.center,
         }, dets
+
+
+def best_tag_pose(tag_size_m, width, height, target_id=0, calib_path=CALIB_FILE):
+    """The board's own detector if firmware/tagcore.dll is built, else pupil-apriltags."""
+    try:
+        from tagcore_pc import BoardTagPose
+    except OSError:
+        return TagPose(tag_size_m, width, height, target_id=target_id, calib_path=calib_path)
+    return BoardTagPose(tag_size_m, width, height, target_id, calib_path)
 
 
 # ---------------------------------------------------------------- packet (spec v1)
@@ -121,18 +132,16 @@ def _i16(v):
     return max(-32768, min(32767, int(round(v))))
 
 
-def encode_packet(seq, age_ms, res, send_roll_pitch=False):
+def encode_packet(seq, age_ms, res):
     """Same bytes the board sends (drone_link.py). res = TagPose result or None."""
     if res is None:
         body = struct.pack(_FMT, 1, 0, seq & 0xFFFF, min(65535, int(age_ms)), 0, 0, 0, 0, 0, 0, 0, 0)
     else:
         flags = 1 | (2 if res["multi"] else 0)
-        roll = res["tilt_about_up"] * 100 if send_roll_pitch else 0
-        pitch = res["tilt_about_right"] * 100 if send_roll_pitch else 0
         body = struct.pack(_FMT, 1, flags, seq & 0xFFFF, min(65535, int(age_ms)), res["tag_id"] & 0xFF,
                            max(0, min(255, int(res["quality"]))), _i16(res["x"] * 1000),
                            _i16(res["y"] * 1000), _i16(res["z"] * 1000), _i16(res["yaw"] * 100),
-                           _i16(roll), _i16(pitch))
+                           0, 0)  # reserved
     return b"\xAA\x55" + body + bytes([sum(body) & 0xFF])
 
 

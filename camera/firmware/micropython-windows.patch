@@ -1,0 +1,90 @@
+diff --git a/py/makeqstrdefs.py b/py/makeqstrdefs.py
+index dd514c7..56f1186 100644
+--- a/py/makeqstrdefs.py
++++ b/py/makeqstrdefs.py
+@@ -60,7 +60,18 @@ def preprocess():
+     def pp(flags):
+         def run(files):
+             try:
+-                return subprocess.check_output(args.pp + flags + files)
++                # Windows command lines are limited to 32k characters: use a gcc response file.
++                import tempfile
++
++                fd, rsp = tempfile.mkstemp(suffix=".rsp")
++                with os.fdopen(fd, "w") as r:
++                    for a in flags + files:
++                        a = a.replace(chr(92), chr(92) * 2).replace('"', chr(92) + '"')
++                        r.write('"' + a + '"' + chr(10))
++                try:
++                    return subprocess.check_output(args.pp + ["@" + rsp])
++                finally:
++                    os.unlink(rsp)
+             except subprocess.CalledProcessError as er:
+                 raise PreprocessorError(str(er))
+ 
+@@ -170,6 +181,9 @@ def cat_together():
+ 
+ 
+ if __name__ == "__main__":
++    if len(sys.argv) == 3 and sys.argv[2].startswith("@"):
++        with open(sys.argv[2][1:]) as rsp:
++            sys.argv[2:] = [a for a in rsp.read().splitlines() if a]
+     if len(sys.argv) < 6:
+         print("usage: %s command mode input_filename output_dir output_file" % sys.argv[0])
+         sys.exit(2)
+diff --git a/py/mkrules.cmake b/py/mkrules.cmake
+index e3d769c..afdf65b 100644
+--- a/py/mkrules.cmake
++++ b/py/mkrules.cmake
+@@ -119,12 +119,18 @@ add_custom_target(
+ 
+ # Generate qstrs
+ 
++# Windows: the argument list is longer than a command line may be, so pass it in a file.
++set(_qstr_pp ${CMAKE_C_COMPILER} -E output ${MICROPY_GENHDR_DIR}/qstr.i.last cflags ${MICROPY_CPP_FLAGS} -DNO_QSTR cxxflags ${MICROPY_CPP_FLAGS} -DNO_QSTR sources ${MICROPY_SOURCE_QSTR})
++set(_qstrpp ${MICROPY_QSTRDEFS_PREPROCESSED} ${MICROPY_QSTRDEFS_PY} ${MICROPY_QSTRDEFS_PORT} ${MICROPY_QSTRDEFS_COLLECTED} -- ${CMAKE_C_COMPILER} -E ${MICROPY_CPP_FLAGS} -)
++file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/qstrpp.rsp CONTENT "$<JOIN:${_qstrpp},|@|>")
++file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/qstr_pp.rsp CONTENT "$<JOIN:${_qstr_pp},\n>\n")
++
+ # If any of the dependencies in this rule change then the C-preprocessor step must be run.
+ # It only needs to be passed the list of MICROPY_SOURCE_QSTR files that have changed since
+ # it was last run, but it looks like it's not possible to specify that with cmake.
+ add_custom_command(
+     OUTPUT ${MICROPY_QSTRDEFS_LAST}
+-    COMMAND ${Python3_EXECUTABLE} ${MICROPY_PY_DIR}/makeqstrdefs.py pp ${CMAKE_C_COMPILER} -E output ${MICROPY_GENHDR_DIR}/qstr.i.last cflags ${MICROPY_CPP_FLAGS} -DNO_QSTR cxxflags ${MICROPY_CPP_FLAGS} -DNO_QSTR sources ${MICROPY_SOURCE_QSTR}
++    COMMAND ${Python3_EXECUTABLE} ${MICROPY_PY_DIR}/makeqstrdefs.py pp @${CMAKE_BINARY_DIR}/qstr_pp.rsp
+     DEPENDS ${MICROPY_MPVERSION}
+         ${MICROPY_SOURCE_QSTR}
+     VERBATIM
+@@ -151,7 +157,7 @@ add_custom_command(
+ 
+ add_custom_command(
+     OUTPUT ${MICROPY_QSTRDEFS_PREPROCESSED}
+-    COMMAND cat ${MICROPY_QSTRDEFS_PY} ${MICROPY_QSTRDEFS_PORT} ${MICROPY_QSTRDEFS_COLLECTED} | sed "s/^Q(.*)/\"&\"/" | ${CMAKE_C_COMPILER} -E ${MICROPY_CPP_FLAGS} - | sed "s/^\\\"\\(Q(.*)\\)\\\"/\\1/" > ${MICROPY_QSTRDEFS_PREPROCESSED}
++    COMMAND ${Python3_EXECUTABLE} ${MICROPY_PY_DIR}/qstrpp.py ${CMAKE_BINARY_DIR}/qstrpp.rsp
+     DEPENDS ${MICROPY_QSTRDEFS_PY}
+         ${MICROPY_QSTRDEFS_PORT}
+         ${MICROPY_QSTRDEFS_COLLECTED}
+diff --git a/py/qstrpp.py b/py/qstrpp.py
+new file mode 100644
+index 0000000..6f7daf1
+--- /dev/null
++++ b/py/qstrpp.py
+@@ -0,0 +1,17 @@
++# Same as: cat files | sed 's/^Q(.*)/"&"/' | cc -E ... - | sed 's/^"(Q(.*))"//' > out
++import re, subprocess, sys, os, tempfile
++a = [x for x in open(sys.argv[1]).read().split("|@|") if x]
++i = a.index("--")
++src = "".join(open(f).read() + chr(10) for f in a[1:i])
++src = re.sub(r"(?m)^(Q[(].*[)])", lambda m: chr(34) + m.group(1) + chr(34), src)
++cc, flags = a[i + 1], a[i + 2:]
++fd, rsp = tempfile.mkstemp(suffix=".rsp")
++with os.fdopen(fd, "w") as r:
++    for x in flags:
++        r.write(chr(34) + x.replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34)) + chr(34) + chr(10))
++try:
++    out = subprocess.run([cc, "@" + rsp], input=src, stdout=subprocess.PIPE, check=True, text=True).stdout
++finally:
++    os.unlink(rsp)
++out = re.sub(r"(?m)^" + chr(34) + r"(Q[(].*[)])" + chr(34), lambda m: m.group(1), out)
++open(a[0], "w").write(out)

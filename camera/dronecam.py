@@ -12,15 +12,18 @@ Join Wi-Fi "DroneCam-545" first. Use it from your tracking code:
 
 Or run it on its own to check the link:
     python camera/dronecam.py             # prints fps / lost frames every second
-    python camera/dronecam.py --view      # live view in the browser at http://localhost:8081
+    python camera/dronecam.py --view      # live view + AprilTag readout at http://localhost:8081
     python camera/dronecam.py --show      # OpenCV window instead (needs opencv-python)
 
 The newest frame always wins. Old frames are dropped rather than queued, so the
 tracker never falls behind.
 """
 import argparse
+import os
 import socket
 import struct
+import subprocess
+import sys
 import threading
 import time
 
@@ -178,16 +181,36 @@ def main():
     ap.add_argument("--host", default="192.168.4.1")
     ap.add_argument("--port", type=int, default=5005)
     ap.add_argument("--show", action="store_true", help="show frames in a window (needs opencv-python)")
-    ap.add_argument("--view", action="store_true", help="live view in the browser at http://localhost:8081 (no extra packages)")
+    ap.add_argument("--view", action="store_true", help="live view with AprilTag detection at http://localhost:8081")
+    ap.add_argument("--no-tags", action="store_true", help="plain video only (no extra packages needed)")
+    ap.add_argument("--tag-size", type=float, default=0.160, help="edge of the BLACK square, m (default 0.160)")
+    ap.add_argument("--id", type=int, default=0, help="tag id to track")
     ap.add_argument("--view-port", type=int, default=8081)
     ap.add_argument("--seconds", type=float, default=0, help="stop after N seconds (0 = run until Ctrl-C)")
     args = ap.parse_args()
+
+    if args.view and not args.no_tags:
+        try:
+            import tag_view
+        except ImportError:  # this Python lacks the packages: rerun with camera/.venv
+            here = os.path.dirname(os.path.abspath(__file__))
+            py = os.path.join(here, ".venv", "Scripts", "python.exe")
+            if os.path.exists(py) and os.path.abspath(sys.executable).lower() != py.lower():
+                try:
+                    sys.exit(subprocess.call([py, os.path.abspath(__file__)] + sys.argv[1:]))
+                except KeyboardInterrupt:
+                    sys.exit(0)
+            print("No tag detection: camera/.venv is missing (see README). Showing plain video.")
+            args.no_tags = True
 
     cam = DroneCam(args.host, args.port)
     stats = ["waiting for frames..."]
     if args.view:
         import webbrowser
-        serve_view(cam, args.view_port, stats)
+        if args.no_tags:
+            serve_view(cam, args.view_port, stats)
+        else:
+            tag_view.serve(cam, args.view_port, args.tag_size, args.id)
         webbrowser.open("http://localhost:%d/" % args.view_port)
     if args.show:
         import cv2

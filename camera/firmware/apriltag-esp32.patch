@@ -1,0 +1,312 @@
+diff --git a/apriltag.c b/apriltag.c
+index 0ee6d12..a9cfcdf 100644
+--- a/apriltag.c
++++ b/apriltag.c
+@@ -518,6 +518,23 @@ static int quad_update_homographies(struct quad *quad)
+     return -1;
+ }
+ 
++
++// ESP32-S3: no double-precision FPU, so the hot loops run in single precision.
++#define double float
++#define sqrt sqrtf
++#define fabs fabsf
++#define exp expf
++#define log logf
++#define modf modff
++#define floor floorf
++#define ceil ceilf
++
++static inline void project_f(const float H[9], float x, float y, float *ox, float *oy) {
++    float z = H[6]*x + H[7]*y + H[8];
++    *ox = (H[0]*x + H[1]*y + H[2]) / z;
++    *oy = (H[3]*x + H[4]*y + H[5]) / z;
++}
++
+ static double value_for_pixel(image_u8_t *im, double px, double py) {
+     int x1 = floor(px - 0.5);
+     int x2 = ceil(px - 0.5);
+@@ -622,6 +639,10 @@ static float quad_decode(apriltag_detector_t* td, apriltag_family_t *family, ima
+         // XXX double-counts the corners.
+     };
+ 
++    float Hf[9];
++    for (int i = 0; i < 9; i++)
++        Hf[i] = quad->H->data[i];
++
+     struct graymodel whitemodel, blackmodel;
+     graymodel_init(&whitemodel);
+     graymodel_init(&blackmodel);
+@@ -639,7 +660,7 @@ static float quad_decode(apriltag_detector_t* td, apriltag_family_t *family, ima
+             double tagy = 2*(tagy01-0.5);
+ 
+             double px, py;
+-            homography_project(quad->H, tagx, tagy, &px, &py);
++            project_f(Hf, tagx, tagy, &px, &py);
+ 
+             // don't round
+             int ix = px;
+@@ -699,7 +720,7 @@ static float quad_decode(apriltag_detector_t* td, apriltag_family_t *family, ima
+         double tagy = 2*(tagy01-0.5);
+ 
+         double px, py;
+-        homography_project(quad->H, tagx, tagy, &px, &py);
++        project_f(Hf, tagx, tagy, &px, &py);
+ 
+         double v = value_for_pixel(im, px, py);
+ 
+@@ -738,7 +759,7 @@ static float quad_decode(apriltag_detector_t* td, apriltag_family_t *family, ima
+ 
+     quick_decode_codeword(family, rcode, entry);
+     free(values);
+-    return fmin(white_score / white_score_count, black_score / black_score_count);
++    return fminf(white_score / white_score_count, black_score / black_score_count);
+ }
+ 
+ static void refine_edges(apriltag_detector_t *td, image_u8_t *im_orig, struct quad *quad)
+@@ -800,54 +821,31 @@ static void refine_edges(apriltag_detector_t *td, image_u8_t *im_orig, struct qu
+             int max_steps = 2 * steps_per_unit * range + 1;
+             double delta = 0.5;
+ 
+-            // XXX tunable step size.
+-            for (int step = 0; step < max_steps; ++step) {
+-                double n = -range + step_length * step;
+-                // Because of the guaranteed winding order of the
+-                // points in the quad, we will start inside the white
+-                // portion of the quad and work our way outward.
+-                //
+-                // sample to points (x1,y1) and (x2,y2) XXX tunable:
+-                // how far +/- to look? Small values compute the
+-                // gradient more precisely, but are more sensitive to
+-                // noise.
+-                double grange = 1;
+-
+-                double x1 = x0 + (n + grange)*nx - delta;
+-                double y1 = y0 + (n + grange)*ny - delta;
+-                double x1i_d, y1i_d, a1, b1;
+-                a1 = modf(x1, &x1i_d);
+-                b1 = modf(y1, &y1i_d);
+-                int x1i = x1i_d, y1i = y1i_d;
+-
+-                if (x1i < 0 || x1i + 1 >= im_orig->width || y1i < 0 || y1i + 1 >= im_orig->height)
+-                    continue;
+-
+-                double x2 = x0 + (n - grange)*nx - delta;
+-                double y2 = y0 + (n - grange)*ny - delta;
+-                double x2i_d, y2i_d, a2, b2;
+-                a2 = modf(x2, &x2i_d);
+-                b2 = modf(y2, &y2i_d);
+-                int x2i = x2i_d, y2i = y2i_d;
+-
+-                if (x2i < 0 || x2i + 1 >= im_orig->width || y2i < 0 || y2i + 1 >= im_orig->height)
++            // Same result as the original loop, but the two gradient samples (n + 1, n - 1)
++            // of neighbouring steps coincide, so sample the line only once.
++            int nline = max_steps + 2 * steps_per_unit;
++            float line[64];
++            assert(nline <= 64);
++            for (int k = 0; k < nline; k++) {
++                double n = -range - 1 + step_length * k;
++                double x = x0 + n*nx - delta, y = y0 + n*ny - delta;
++                int xi = x, yi = y;
++                if (xi < 0 || xi + 1 >= im_orig->width || yi < 0 || yi + 1 >= im_orig->height) {
++                    line[k] = -1;
+                     continue;
+-
+-                // interpolate
+-                double g1 = (1 - a1) * (1 - b1) * im_orig->buf[y1i*im_orig->stride + x1i] +
+-                                  a1 * (1 - b1) * im_orig->buf[y1i*im_orig->stride + x1i + 1] +
+-                            (1 - a1) *    b1    * im_orig->buf[(y1i + 1)*im_orig->stride + x1i] +
+-                                  a1 *    b1    * im_orig->buf[(y1i + 1)*im_orig->stride + x1i + 1];
+-                double g2 = (1 - a2) * (1 - b2) * im_orig->buf[y2i*im_orig->stride + x2i] +
+-                                  a2 * (1 - b2) * im_orig->buf[y2i*im_orig->stride + x2i + 1] +
+-                            (1 - a2) *    b2    * im_orig->buf[(y2i + 1)*im_orig->stride + x2i] +
+-                                  a2 *    b2    * im_orig->buf[(y2i + 1)*im_orig->stride + x2i + 1];
+-                if (g1 < g2) // reject points whose gradient is "backwards". They can only hurt us.
++                }
++                double fa = x - xi, fb = y - yi;
++                const uint8_t *q = &im_orig->buf[yi*im_orig->stride + xi];
++                double top = q[0] + fa*((int) q[1] - q[0]);
++                q += im_orig->stride;
++                line[k] = top + fb*(q[0] + fa*((int) q[1] - q[0]) - top);
++            }
++            for (int step = 0; step < max_steps; ++step) {
++                double g1 = line[step + 2*steps_per_unit], g2 = line[step];
++                if (g1 < -0.5f || g2 < -0.5f || g1 < g2) // outside, or gradient "backwards"
+                     continue;
+-
+-                double weight = (g2 - g1)*(g2 - g1); // XXX tunable. What shape for weight=f(g2-g1)?
+-
+-                // compute weighted average of the gradient at this point.
++                double n = -range + step_length * step;
++                double weight = (g2 - g1)*(g2 - g1);
+                 Mn += weight*n;
+                 Mcount += weight;
+             }
+@@ -863,6 +861,8 @@ static void refine_edges(apriltag_detector_t *td, image_u8_t *im_orig, struct qu
+             double besty = y0 + n0*ny;
+ 
+             // update our line fit statistics
++            bestx -= quad->p[a][0]; // relative, for single precision
++            besty -= quad->p[a][1];
+             Mx += bestx;
+             My += besty;
+             Mxx += bestx*bestx;
+@@ -881,8 +881,8 @@ static void refine_edges(apriltag_detector_t *td, image_u8_t *im_orig, struct qu
+         double normal_theta = .5 * atan2f(-2*Cxy, (Cyy - Cxx));
+         nx = cosf(normal_theta);
+         ny = sinf(normal_theta);
+-        lines[edge][0] = Ex;
+-        lines[edge][1] = Ey;
++        lines[edge][0] = Ex + quad->p[a][0];
++        lines[edge][1] = Ey + quad->p[a][1];
+         lines[edge][2] = nx;
+         lines[edge][3] = ny;
+     }
+@@ -916,6 +916,16 @@ static void refine_edges(apriltag_detector_t *td, image_u8_t *im_orig, struct qu
+     }
+ }
+ 
++
++#undef double
++#undef sqrt
++#undef fabs
++#undef exp
++#undef log
++#undef modf
++#undef floor
++#undef ceil
++
+ static void quad_decode_task(void *_u)
+ {
+     struct quad_decode_task *task = (struct quad_decode_task*) _u;
+diff --git a/apriltag.h b/apriltag.h
+index 164ad86..b449bd7 100644
+--- a/apriltag.h
++++ b/apriltag.h
+@@ -40,7 +40,7 @@ extern "C" {
+ #include "common/timeprofile.h"
+ #include "common/pthreads_cross.h"
+ 
+-#define APRILTAG_TASKS_PER_THREAD_TARGET 10
++#define APRILTAG_TASKS_PER_THREAD_TARGET 1
+ 
+ struct quad
+ {
+diff --git a/apriltag_quad_thresh.c b/apriltag_quad_thresh.c
+index 2b57774..c56429a 100644
+--- a/apriltag_quad_thresh.c
++++ b/apriltag_quad_thresh.c
+@@ -44,6 +44,16 @@ either expressed or implied, of the Regents of The University of Michigan.
+ #include "common/postscript_utils.h"
+ #include "common/math_util.h"
+ 
++// ESP32-S3: no double-precision FPU, so the hot loops run in single precision.
++#define double float
++#define sqrt sqrtf
++#define fabs fabsf
++#define exp expf
++#define log logf
++#define modf modff
++#define floor floorf
++#define ceil ceilf
++
+ #ifdef _WIN32
+ static inline long int random(void)
+ {
+@@ -618,7 +628,8 @@ int quad_segment_agg(zarray_t *cluster, struct line_fit_pt *lfps, int indices[4]
+  * Compute statistics that allow line fit queries to be
+  * efficiently computed for any contiguous range of indices.
+  */
+-struct line_fit_pt* compute_lfps(int sz, zarray_t* cluster, image_u8_t* im) {
++// Moments are taken about (ox, oy), the cluster's centre, to keep single precision accurate.
++struct line_fit_pt* compute_lfps(int sz, zarray_t* cluster, image_u8_t* im, int ox, int oy) {
+     struct line_fit_pt *lfps = calloc(sz, sizeof(struct line_fit_pt));
+ 
+     for (int i = 0; i < sz; i++) {
+@@ -648,7 +659,7 @@ struct line_fit_pt* compute_lfps(int sz, zarray_t* cluster, image_u8_t* im) {
+                 W = sqrt(grad_x*grad_x + grad_y*grad_y) + 1;
+             }
+ 
+-            double fx = x, fy = y;
++            double fx = x - ox, fy = y - oy;
+             lfps[i].Mx  += W * fx;
+             lfps[i].My  += W * fy;
+             lfps[i].Mxx += W * fx * fx;
+@@ -853,7 +864,8 @@ int fit_quad(
+         ptsort((struct pt*) cluster->data, zarray_size(cluster));
+     }
+ 
+-    struct line_fit_pt *lfps = compute_lfps(sz, cluster, im);
++    int ox = (xmin + xmax) / 4, oy = (ymin + ymax) / 4;
++    struct line_fit_pt *lfps = compute_lfps(sz, cluster, im, ox, oy);
+ 
+     int indices[4];
+     if (1) {
+@@ -873,6 +885,8 @@ int fit_quad(
+ 
+         double mse;
+         fit_line(lfps, sz, i0, i1, lines[i], NULL, &mse);
++        lines[i][0] += ox;
++        lines[i][1] += oy;
+ 
+         if (mse > td->qtp.max_line_fit_mse) {
+             res = 0;
+@@ -1545,7 +1559,7 @@ unionfind_t* connected_components(apriltag_detector_t *td, image_u8_t* threshim,
+ zarray_t* do_gradient_clusters(image_u8_t* threshim, int ts, int y0, int y1, int w, int nclustermap, unionfind_t* uf, zarray_t* clusters) {
+     struct uint64_zarray_entry **clustermap = calloc(nclustermap, sizeof(struct uint64_zarray_entry*));
+ 
+-    int mem_chunk_size = 2048;
++    int mem_chunk_size = 256; // was 2048: 48 kB per call
+     struct uint64_zarray_entry** mem_pools = malloc(sizeof(struct uint64_zarray_entry *)*(1 + 2 * nclustermap / mem_chunk_size)); // SmodeTech: avoid memory corruption when nclustermap < mem_chunk_size
+     int mem_pool_idx = 0;
+     int mem_pool_loc = 0;
+diff --git a/common/unionfind.h b/common/unionfind.h
+index fdfef9d..16aed63 100644
+--- a/common/unionfind.h
++++ b/common/unionfind.h
+@@ -31,6 +31,10 @@ either expressed or implied, of the Regents of The University of Michigan.
+ #include <stdint.h>
+ #include <stdlib.h>
+ 
++// 16-bit ids halve the memory, so it fits in the ESP32's fast RAM. Images (after decimation)
++// must stay under 65535 pixels.
++typedef uint16_t uf_t;
++
+ typedef struct unionfind unionfind_t;
+ 
+ struct unionfind
+@@ -38,20 +42,20 @@ struct unionfind
+     uint32_t maxid;
+ 
+     // Parent node for each. Initialized to 0xffffffff
+-    uint32_t *parent;
++    uf_t *parent;
+ 
+     // The size of the tree excluding the root
+-    uint32_t *size;
++    uf_t *size;
+ };
+ 
+ static inline unionfind_t *unionfind_create(uint32_t maxid)
+ {
+     unionfind_t *uf = (unionfind_t*) calloc(1, sizeof(unionfind_t));
+     uf->maxid = maxid;
+-    uf->parent = (uint32_t *) malloc((maxid+1) * sizeof(uint32_t) * 2);
+-    memset(uf->parent, 0xff, (maxid+1) * sizeof(uint32_t));
++    uf->parent = (uf_t *) malloc((maxid+1) * sizeof(uf_t) * 2);
++    memset(uf->parent, 0xff, (maxid+1) * sizeof(uf_t));
+     uf->size = uf->parent + (maxid+1);
+-    memset(uf->size, 0, (maxid+1) * sizeof(uint32_t));
++    memset(uf->size, 0, (maxid+1) * sizeof(uf_t));
+     return uf;
+ }
+ 
+@@ -84,7 +88,7 @@ static inline uint32_t unionfind_get_representative(unionfind_t *uf, uint32_t id
+ {
+     uint32_t root = uf->parent[id];
+     // unititialized node, so set to self
+-    if (root == 0xffffffff) {
++    if (root == 0xffff) {
+         uf->parent[id] = id;
+         return id;
+     }

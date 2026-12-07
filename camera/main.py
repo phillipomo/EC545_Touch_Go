@@ -1,5 +1,7 @@
 # main.py: boot program for the ESP32-S3-CAM. Picks a mode from mode.txt on the board:
 #
+#   tag  : FLIGHT. Wi-Fi OFF, detects the AprilTag on the board and sends its pose to the
+#          drone on UART1 (tag_flight.py). Needs the firmware from camera/firmware.
 #   wifi : hotspot + video stream for bench debugging (cam_wifi.py). Default.
 #   fake : Wi-Fi OFF, fake pose packets to the drone on UART1 (drone_link.py),
 #          so the drone side can test wiring/parsing before detection is done.
@@ -29,6 +31,9 @@ try:
     if mode == "fake":
         import drone_link
         drone_link.run_fake()
+    elif mode == "tag":
+        import tag_flight
+        tag_flight.run()
     else:
         import cam_wifi
         cam_wifi.run()

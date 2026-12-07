@@ -2,3 +2,4 @@
 __pycache__/
 # 8 MB factory firmware dump: keep locally, don't commit
 backup/
+firmware/tagcore.dll

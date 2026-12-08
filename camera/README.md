@@ -121,7 +121,7 @@ Tag: **tag36h11, id 0, black square 160 mm**. The board decodes ids 0-9 only.
 | Tracking the tag, 0.4 / 0.6 / 1.0 m, busy floor | 19 / 12 / 10 ms |
 | Tag lost, searching a very busy floor | 35-75 ms on most scenes (139 ms on the worst test image), so the rate drops to about 7-25 Hz until it is found |
 
-The busy-floor rows are stored test images. Live, the printed tag hand-held at about 28 cm (barely fits in view): 22 ms, 38 fps, age up to 80 ms. Live tracking at 60 cm is still to be measured.
+The busy-floor rows are stored test images. Live, printed tag on the floor, hand-held at about 0.95 m: **44 fps, 13-14 ms, age up to 47 ms**. At about 0.4 m, where the tag barely fits in view: 22 ms, 38 fps, age up to 80 ms. (Heights use `calib.json`: focal length 302 px, 43 degrees wide, measured at 60 cm and confirmed at 100 cm.)
 
 **Expected accuracy** (simulated, 160 mm tag, centred and nearly square to the camera, noise and blur added, f = 200 px):
 

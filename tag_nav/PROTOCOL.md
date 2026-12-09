@@ -11,7 +11,7 @@ This is what the drone needs from the ESP32-S3 CAM board for every camera frame,
 ## What to send: where the camera is relative to the tag
 Send the camera's position **in the tag's frame**. Don't send the tag's position in the camera's frame.
 
-Why it matters: the drone tilts up to about 5° whenever it moves. At 0.6 m, a 5° tilt moves the tag in the image by about 5 cm. In camera coordinates, every tilt would look like the drone sliding sideways, and the controller would fight a move that never happened. Inverting the pose removes the tilt:
+Why it matters: the drone tilts up to about 5° whenever it moves. At 1.0 m, a 5° tilt moves the tag in the image by about 9 cm. In camera coordinates, every tilt would look like the drone sliding sideways, and the controller would fight a move that never happened. Inverting the pose removes the tilt:
 
 - The detector gives **t**, the tag's position in camera coordinates.
 - Build the camera's orientation **R** (tag → camera) from:
@@ -146,7 +146,7 @@ Read the RX buffer without blocking, scan for `AA 57`, and drop packets whose ch
    - the tag size: the edge of the black square, not the white border;
    - a camera calibration (fx, fy, cx, cy) done at the resolution you actually run.
 7. **Mounting:** camera pointing straight down, with the top of the image toward the drone's nose. If it has to be mounted differently, tell us: it's one setting on our side, and you'll need to convert the drone's roll and pitch to the camera's axes.
-8. **Flight heights:** the tag is tag36h11 ID 0 with a 160 mm black square. The drone takes off next to the pad to 0.7 m, where the tag is already in view, then holds at 0.6 m above the tag, where the pose is most accurate. Below about 0.4 m the tag doesn't fit in view; landing will need a second, smaller tag later.
+8. **Flight heights:** the tag is tag36h11 ID 0 with a 160 mm black square; the camera is 240×176, focal length 302 px (43° wide), about 44 fps. The drone takes off next to the pad to 1.0 m, where the tag is already in view, then holds at 1.0 m above the tag. At 0.6 m the tag would leave the picture after about 4 cm of drift with 5° of tilt; at 1.0 m after about 12 cm. Below about 0.45 m the tag barely fits; landing will need a second, smaller tag later.
 9. **Wi-Fi:** turn off video streaming for flights. It shares 2.4 GHz with the drone's Bluetooth link, and the drone lands itself after 0.5 s without commands.
 
 ## Test before detection is ready

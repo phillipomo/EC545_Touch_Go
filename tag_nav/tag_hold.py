@@ -7,8 +7,8 @@ Hover over the landing-pad AprilTag using the drone's own camera (stage 5 of tag
     .venv/bin/python tag_nav/tag_hold.py --shadow        # stage 3: fly on mocap only, log the camera
 
 With mocap (default): arm (e), press t. The drone takes off on mocap exactly like
-mocap_hold.py and holds 0.7 m up (HOLD_MOCAP). Start next to the pad: at 0.7 m the tag
-is already in view (the 160 mm tag fits above ~0.4 m), so there is no search. As soon as the
+mocap_hold.py and holds 1.0 m up (HOLD_MOCAP). Start next to the pad: the camera sees
+about +/-0.2 m around itself at 1.0 m, so the tag is in view and there is no search. As soon as the
 camera has seen the tag steadily for --switch-after s it switches to HOLD_TAG: positions now come from the
 camera, relative to the tag, and the target glides to --height above the tag centre.
 If the pad moves, the drone follows (the tag IS the origin).
@@ -56,8 +56,8 @@ GOAL_H_MIN, GOAL_H_MAX = 0.4, 1.5
 HEIGHT_STEP = 0.10
 DISAGREE_M = 0.30           # camera vs mocap (drone relative to pad) -> back to HOLD_MOCAP
 DISAGREE_S = 0.3            # ...for this long (one bad frame is not enough)
-TAKEOFF_H = 0.7             # m: the 160 mm tag fits in the camera's view above ~0.4 m, so take off
-                            # to 0.7 m (next to the pad) and the tag is already in view: no search needed
+TAKEOFF_H = 1.0             # m: camera 43 x 32 deg; at 1.0 m the 160 mm tag stays fully in view within
+                            # ~0.2 m of the lens axis (~12 cm with 5 deg of tilt): take off next to the pad
 
 FIELDS = ["t", "mode", "keys", "state", "tag_flags", "tag_seq", "tag_age_ms", "tag_x_mm", "tag_y_mm",
           "tag_z_mm", "tag_yaw_cdeg", "tag_q", "tag_age_s", "tx", "th", "tz", "tvx", "tvh", "tvz",
@@ -76,8 +76,9 @@ def carry_integrators(ctl, heading_from, heading_to):
 
 def main():
     ap = argparse.ArgumentParser(description="Hover over the AprilTag with the drone camera")
-    ap.add_argument("--height", type=float, default=0.6,
-                    help="m above the tag (camera error grows with height: ~6 mm at 0.6 m, ~30 mm at 1.0 m)")
+    ap.add_argument("--height", type=float, default=1.0,
+                    help="m above the tag (camera team: below ~0.45 m the tag barely fits; at 0.6 m it leaves\n"
+                         "the picture after ~4 cm of drift with 5 deg tilt, at 1.0 m after ~12 cm)")
     ap.add_argument("--max-thr", type=int, default=95)
     ap.add_argument("--nudge", type=int, default=25)
     ap.add_argument("--no-mocap", action="store_true", help="tag only: no mocap take-off, no safety net")
@@ -102,6 +103,7 @@ def main():
     max_thr = clamp(args.max_thr, 0, 100)
     goal_h = clamp(args.height, GOAL_H_MIN, GOAL_H_MAX)
     kd_mocap = mh.KD_XY         # flight-tested on mocap; HOLD_TAG uses the camera-tuned cfg.KD_XY
+    hd_off = mh.load_heading_offset()   # mocap heading -> drone nose (conttroller_test/heading_cal.py)
 
     if not sys.stdin.isatty():
         print("Run this from a terminal window (keys are needed).")
@@ -122,6 +124,7 @@ def main():
     link.start()
     print(__doc__[__doc__.index("Keys - MANUAL"):__doc__.index("Every run")].rstrip())
     print(f"goal {goal_h:.2f} m above tag {cfg.TAG_ID} | mocap {'OFF' if mocap is None else args.broker}"
+          f" | heading offset {hd_off:+.0f}°"
           f" | hover estimate {hover_thr} | KD_XY mocap {kd_mocap} / tag {cfg.KD_XY}\nconnecting...")
 
     LOG_DIR.mkdir(exist_ok=True)
@@ -189,6 +192,7 @@ def main():
                     b = bodies.get(args.topic)
                     if b and b[1] is not None:
                         m_pos, m_hd, _tl, m_vel, _r, m_age = b
+                        m_hd = mh.wrap180(m_hd + hd_off)
                     pb = bodies.get(args.pad_topic)
                     if pb:
                         pad, pad_hd, _, _, _, pad_age = pb

@@ -6,7 +6,7 @@
 #   sticks: -100..100, same 8-byte packet as the stock controller
 
 # ---------------------------------------------------------------- safety
-BENCH = True            # True: main.py runs everything but NEVER arms the motors.
+BENCH = False            # True: main.py runs everything but NEVER arms the motors.
                         # Set False only after bench_imu.py and bench_motors.py pass.
 BLE_NAME = "pyDrone"    # same name, so the laptop scripts find it
 
@@ -59,7 +59,7 @@ LEVEL_AT_BOOT = True            # treat the boot surface as level (like the stoc
 PWM_FREQ = 15_000               # brushed coreless motors via MOSFET: 10-20 kHz typical
 MOTOR_IDLE = 0.06               # spin when armed with throttle at zero
 MOTOR_MAX = 1.0
-THR_LIMIT = 0.85                # stick 100 = 85 % motor power (hover measured ~0.72 -> stick ~85)
+THR_LIMIT = 1.0                 # stick 100 = 100 % motor power (was 0.85; with the camera payload lift-off ~ stick 80, 2026-12-08 logs)
 YAW_MIX_SIGN = +1               # flip to -1 if yaw corrections turn the wrong way
 
 # ---------------------------------------------------------------- control

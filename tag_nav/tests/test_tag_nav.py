@@ -13,7 +13,7 @@ import tag_compare  # noqa: E402
 import tag_config  # noqa: E402
 import tagport  # noqa: E402
 from droneServer import Link  # noqa: E402
-from mocap_hold import body_to_world, wrap180  # noqa: E402
+from mocap_hold import body_to_world, heading_offset_from_slide, world_to_body, wrap180  # noqa: E402
 from tag_source import TagSource, glide  # noqa: E402
 
 
@@ -250,6 +250,27 @@ def test_compare_analysis():
     assert abs(r["yaw_offset"] - 12) < 1, r
     r = tag_compare.analyze(*synthetic(scale=0.9), out=quiet)
     assert abs(r["scale"] - 1 / 0.9) < 0.03 and abs(r["h_scale"] - 1 / 0.9) < 0.03, r
+
+
+def test_heading_offset_from_slide():
+    """heading_cal: slide nose-first; offset makes mocap heading point along the slide."""
+    off = heading_offset_from_slide
+    assert abs(off((0, 0), (0, 0.5), 0, 0)) < 1e-6                 # +z, heading 0 -> aligned
+    assert abs(off((0, 0), (0.5, 0), 0, 0) - 90) < 1e-6            # +x, heading 0 -> +90
+    assert abs(off((0, 0), (0.5, 0), 90, 90)) < 1e-6               # +x, heading 90 -> aligned
+    assert abs(off((0, 0), (-0.01, -0.5), 175, -175) - 1.15) < 0.05   # headings straddle +/-180
+    # with the offset applied, the slide reads as pure forward motion
+    for h_mocap, true_nose in ((30, -70), (-160, 120), (5, 5)):
+        p1 = body_to_world(0.4, 0.0, true_nose)
+        o = off((0, 0), p1, h_mocap, h_mocap)
+        f, r = world_to_body(p1[0], p1[1], wrap180(h_mocap + o))
+        assert abs(f - 0.4) < 1e-6 and abs(r) < 1e-6, (h_mocap, true_nose, o, f, r)
+    for bad in (((0, 0), (0, 0.1), 0, 0), ((0, 0), (0, 0.5), 0, 20)):   # too short / turned
+        try:
+            off(*bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"expected ValueError for {bad}")
 
 
 if __name__ == "__main__":

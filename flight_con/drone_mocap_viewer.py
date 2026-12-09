@@ -136,7 +136,7 @@ def main():
     ap = argparse.ArgumentParser(description="View drone pose from MoCap over MQTT")
     ap.add_argument("--broker", default=DEFAULT_BROKER)
     ap.add_argument("--mqtt-port", type=int, default=DEFAULT_PORT)
-    ap.add_argument("--topic", default=DEFAULT_TOPIC, help="MQTT topic, e.g. rb/# or rb/drone545")
+    ap.add_argument("--topic", default=DEFAULT_TOPIC, help="MQTT topic, e.g. rb/# or rb/drone3_545")
     ap.add_argument("--client-id", default="drone545_viewer_" + secrets.token_hex(2),
                     help="name shown on the studio's MQTT visualizer (must be unique)")
     ap.add_argument("--origin-x", type=float, default=0.0, help="subtract from Motive X")

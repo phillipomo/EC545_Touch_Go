@@ -25,7 +25,7 @@ import tag_config  # noqa: E402
 from tag_source import TagSource, glide  # noqa: E402
 
 G = 9.81
-GOAL = (0.0, 0.6, 0.0)          # hold height over the tag (tag_hold --height)
+GOAL = (0.0, 1.0, 0.0)          # hold height over the tag (tag_hold --height)
 
 
 def make_cfg(**over):

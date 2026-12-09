@@ -59,7 +59,7 @@ from hover import Keys                                               # noqa: E40
 # ---------------------------------------------------------------- tuning
 # Physics used to pick gains (conservative: slow, well damped, tolerant of ~80 ms delay):
 #   1 deg of tilt      -> g*tan(1 deg) = 0.17 m/s^2 sideways
-#   1 throttle unit    -> ~0.26 m/s^2 up/down near hover (2 * 0.85 % / 64 % * g)
+#   1 throttle unit    -> ~0.25 m/s^2 up/down near hover (2 * 1 % / 80 % * g; THR_LIMIT 1.0)
 #   flight_con stick   -> tilt: stick = deg * 100 / 20 (MAX_ANGLE 20 deg)
 #                         yaw:  stick = deg/s * 100 / 120 (MAX_YAW_RATE 120 deg/s)
 KP_XY = 5.8             # deg tilt per m of position error   (omega ~1.0 rad/s)
@@ -93,6 +93,7 @@ MOCAP_COAST_S = 0.50    # gaps shorter than this are ridden out (coast); longer 
 BOX_M = 1.0
 MAX_HEIGHT_M = 2.0
 MAX_TILT_ABORT = 20.0   # deg (drone's IMU) while in HOLD
+LEVEL_OK_DEG = 2.0      # status line says LEVEL when |roll| and |pitch| are within this (check before arming)
 
 # auto take-off (t): short spin-up, then a burst above hover until mocap sees lift-off,
 # then hand over to HOLD. Avoids sitting light-footed on the floor (sliding, windup).
@@ -211,6 +212,41 @@ def save_hover(value):
     HOVER_FILE.write_text(json.dumps({"hover_thr": round(value, 1)}) + "\n")
 
 
+# Mocap heading -> drone nose. The rigid body's "forward" only matches the drone's nose
+# if it was defined that way; after markers move it can be off by any angle (2026-12-08:
+# ~90 deg -> every HOLD correction pushed sideways and the drone spiralled away).
+# heading_cal.py measures it by sliding the drone nose-first; nose = mocap heading + offset.
+HEADING_OFFSET_FILE = Path(__file__).with_name("heading_offset.json")
+CAL_MIN_SLIDE_M = 0.25
+CAL_MAX_TURN_DEG = 10.0
+
+
+def load_heading_offset(default=0.0):
+    try:
+        return wrap180(float(json.loads(HEADING_OFFSET_FILE.read_text())["offset_deg"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return default
+
+
+def save_heading_offset(deg):
+    HEADING_OFFSET_FILE.write_text(json.dumps({"offset_deg": round(wrap180(deg), 1)}) + "\n")
+
+
+def heading_offset_from_slide(p0, p1, h0, h1):
+    """Drone slid straight forward (nose first) from p0 to p1 (Motive x, z); mocap headings
+    h0, h1 at the start and end. Returns the offset to ADD to the mocap heading so it
+    points along the nose (same convention as world_to_body: forward = (sin h, cos h))."""
+    dx, dz = p1[0] - p0[0], p1[1] - p0[1]
+    if math.hypot(dx, dz) < CAL_MIN_SLIDE_M:
+        raise ValueError(f"slide only {math.hypot(dx, dz):.2f} m (need >= {CAL_MIN_SLIDE_M} m)")
+    turn = wrap180(h1 - h0)
+    if abs(turn) > CAL_MAX_TURN_DEG:
+        raise ValueError(f"drone turned {turn:+.0f} deg while sliding (keep it pointing the same way)")
+    h_mean = wrap180(h0 + turn / 2.0)
+    h_move = math.degrees(math.atan2(dx, dz))
+    return wrap180(h_move - h_mean)
+
+
 class TakeoffSequence:
     """SPINUP -> BURST -> lift-off (or timeout). update() returns (phase, throttle):
     phase 'SPINUP' / 'BURST' while running, 'LIFTOFF' or 'TIMEOUT' when finished."""
@@ -249,7 +285,7 @@ class TakeoffSequence:
 
 FIELDS = ["t", "mode", "keys", "state", "mocap_age", "x", "y_up", "z", "vx", "vy", "vz", "heading",
           "tx", "ty", "tz", "e_fwd", "e_right", "e_h", "e_psi", "roll_cmd", "pitch_cmd", "yaw_cmd",
-          "thr_cmd", "roll", "pitch", "m1", "m2", "m3", "m4", "bat_v", "note"]
+          "thr_cmd", "roll", "pitch", "imu_tilt", "m_tilt", "m1", "m2", "m3", "m4", "bat_v", "note"]
 
 
 def main():
@@ -268,6 +304,7 @@ def main():
     args = ap.parse_args()
     hover_src = "--hover-thr" if args.hover_thr is not None else (HOVER_FILE.name if HOVER_FILE.exists() else "default")
     hover_thr = args.hover_thr if args.hover_thr is not None else load_hover()
+    hd_off = load_heading_offset()
     if "://" in args.broker:
         args.broker = args.broker.split("://", 1)[1].rstrip("/")
     max_thr = clamp(args.max_thr, 0, 100)
@@ -287,7 +324,9 @@ def main():
     link.start()
     print(__doc__[__doc__.index("Keys - MANUAL"):__doc__.index("Failsafes")].rstrip())
     print(f"mocap {args.broker} {args.topic} | throttle cap {max_thr} | hover estimate {hover_thr} ({hover_src})"
-          f" | take-off to {args.takeoff_height} m\nconnecting...")
+          f" | take-off to {args.takeoff_height} m | heading offset {hd_off:+.0f}°"
+          f" ({HEADING_OFFSET_FILE.name if HEADING_OFFSET_FILE.exists() else 'none: run heading_cal.py'})"
+          f"\nconnecting...")
 
     LOG_DIR.mkdir(exist_ok=True)
     log_path = LOG_DIR / time.strftime("hold_%Y%m%d-%H%M%S.csv")
@@ -327,9 +366,11 @@ def main():
                 bodies, _ = mocap.snapshot()
                 body = bodies.get(args.topic)
                 if body:
-                    pos, heading, _tilt, vel, rate, age = body
+                    pos, heading, m_tilt, vel, rate, age = body
+                    if heading is not None:
+                        heading = wrap180(heading + hd_off)     # mocap heading -> drone nose
                 else:
-                    pos, heading, vel, rate, age = None, None, None, 0, 1e9
+                    pos, heading, m_tilt, vel, rate, age = None, None, None, None, 0, 1e9
                 have = body is not None and heading is not None
                 mocap_fresh = have and age < MOCAP_FRESH_S
                 mocap_alive = have and age < MOCAP_COAST_S
@@ -502,6 +543,9 @@ def main():
                     "e_fwd": dbg.get("e_fwd"), "e_right": dbg.get("e_right"), "e_h": dbg.get("eh"),
                     "e_psi": dbg.get("e_psi"), "roll_cmd": rol_cmd, "pitch_cmd": pit_cmd,
                     "yaw_cmd": yaw_cmd, "thr_cmd": thr, "roll": s.get("roll"), "pitch": s.get("pitch"),
+                    "imu_tilt": (f"{math.hypot(s['roll'], s['pitch']):.2f}"
+                                 if s.get("roll") is not None and s.get("pitch") is not None else ""),
+                    "m_tilt": f"{m_tilt:.2f}" if m_tilt is not None else "",
                     "m1": motors[0], "m2": motors[1], "m3": motors[2], "m4": motors[3],
                     "bat_v": s.get("battery_v"), "note": note})
 
@@ -517,7 +561,15 @@ def main():
                     info = f"mocap x {pos[0]:+.2f} z {pos[2]:+.2f} h {pos[1]:.2f} m hdg {heading or 0:+.0f}° {rate}Hz"
                 else:
                     info = "mocap: no data yet"
-                sys.stdout.write(f"\r[{mode:<7}|{st:<8}] THR {thr:3d} | {info} | "
+                r_imu, p_imu = s.get("roll"), s.get("pitch")
+                if r_imu is None or p_imu is None:
+                    imu = "IMU --"
+                else:
+                    lvl = "LEVEL" if max(abs(r_imu), abs(p_imu)) <= LEVEL_OK_DEG else "NOT LEVEL"
+                    imu = f"IMU r{r_imu:+5.1f} p{p_imu:+5.1f}° {lvl}"
+                # mocap's own tilt of the rigid body (meaningful if the body was defined sitting level)
+                imu += f" | MOCAP tilt {m_tilt:4.1f}°" if m_tilt is not None else " | MOCAP tilt --"
+                sys.stdout.write(f"\r[{mode:<7}|{st:<8}] THR {thr:3d} | {info} | {imu} | "
                                  f"BAT {s.get('battery_v') or 0:.2f}V" + (f"  << {note}" if note else "") + "\x1b[K")
                 sys.stdout.flush()
                 time.sleep(max(0.0, LOOP_S - (time.monotonic() - now)))

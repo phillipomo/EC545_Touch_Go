@@ -111,7 +111,7 @@ def fake_camera(src, stop, rate=30.0):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--height", type=float, default=0.6, help="target m above the tag")
+    ap.add_argument("--height", type=float, default=1.0, help="target m above the tag")
     ap.add_argument("--max-thr", type=int, default=100)
     ap.add_argument("--hover-thr", type=int, default=None, help="default: hover_thr.json")
     ap.add_argument("--send-sticks", action="store_true", help="send the computed sticks (never ARM)")

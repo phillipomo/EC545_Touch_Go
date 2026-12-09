@@ -2,7 +2,7 @@
 
 This folder replaces Motive with the drone's own camera. An ESP32-S3 CAM board on the drone finds the AprilTag on the landing pad and sends its pose to the drone over UART. The drone forwards each reading to the laptop over Bluetooth. The laptop then runs the same flight-tested `HoldController` as `mocap_hold.py`, fed by the camera instead of mocap.
 
-Positions are measured **from the tag**, so "hover 0.6 m over the pad" is simply the target (0, 0.6, 0). If the pad moves, the drone follows without any pad-tracking logic.
+Positions are measured **from the tag**, so "hover 1.0 m over the pad" is simply the target (0, 1.0, 0). If the pad moves, the drone follows without any pad-tracking logic.
 
 ```
 CAM board --UART 115200, 23 B/frame--> drone (flight_con) --BLE notify, 20 B--> laptop
@@ -67,9 +67,9 @@ The camera is about 4× slower and much noisier than mocap. Two changes came out
 | 15 Hz | 3.9 cm | **18.6 cm**: needs at least 25 Hz |
 
 ## Safety in `tag_hold.py`
-**Modes:** MANUAL → TAKEOFF (on mocap, to 0.7 m) → HOLD_MOCAP → HOLD_TAG, once the tag has been steady for 0.5 s.
+**Modes:** MANUAL → TAKEOFF (on mocap, to 1.0 m) → HOLD_MOCAP → HOLD_TAG, once the tag has been steady for 0.5 s.
 
-Take off **next to the pad**. The 160 mm tag only fits in the camera's view above about 0.4 m, so at 0.7 m it is already in view and no search is needed. It then holds 0.6 m above the tag: the camera's error grows quickly with height (about 6 mm at 0.6 m, 30 mm at 1.0 m).
+Take off **next to the pad**. The camera sees 43° × 32° (240×176, focal length 302 px). At 1.0 m the 160 mm tag stays fully in view within about 0.2 m of the lens axis, so taking off next to the pad puts it in view with no search. It then holds 1.0 m above the tag. Lower is more accurate but leaves little room: at 0.6 m the tag leaves the picture after about 4 cm of drift with 5° of tilt (about 12 cm at 1.0 m), and below about 0.45 m it barely fits.
 
 **In HOLD_TAG:**
 | Condition | Action |
@@ -119,10 +119,10 @@ The script never presses ARM. Carry the drone over the tag and check each row:
 
 | Do | The display should say | If wrong, fix in `tag_config.py` |
 |---|---|---|
-| Hold it centred over the tag, 0.6 m up, and press `z` | Commands about 0, thr ≈ hover | |
+| Hold it centred over the tag, 1.0 m up, and press `z` | Commands about 0, thr ≈ hover | |
 | Move it 20 cm to the drone's own left | roll + (RIGHT) | `SIGN_X` |
 | Move it 20 cm forward (nose direction) | pitch − (BACK) | `SIGN_Y` |
-| Lower it to 0.45 m / raise it to 0.8 m | thr above hover (CLIMB) / below (DESCEND) | Height or tag size wrong if way off |
+| Lower it to 0.8 m / raise it to 1.2 m | thr above hover (CLIMB) / below (DESCEND) | Height or tag size wrong if way off |
 | Turn it clockwise, seen from above | yaw − (turn CCW) | `SIGN_YAW` |
 | Left/right and forward/back responses swapped | | `CAM_YAW_OFFSET_DEG` (±90) |
 | Tip it about 10° with the camera over the same spot | Position moves under about 2 cm | IMU tilt not used by the camera |
@@ -143,7 +143,7 @@ The bottom line shows the drone's state, its loop rate, and the sticks it receiv
 ```
 .venv/bin/python tag_nav/tag_hold.py --shadow
 ```
-Press `e`, then `t`. It takes off on mocap, then glides to 0.6 m over the pad, still on mocap, and follows it. The camera is only logged. Check the log for camera dropouts, noise with vibration, and the heights where the tag stays visible. The status line shows the camera-vs-mocap gap live.
+Press `e`, then `t`. It takes off on mocap, then glides to 1.0 m over the pad, still on mocap, and follows it. The camera is only logged. Check the log for camera dropouts, noise with vibration, and the heights where the tag stays visible. The status line shows the camera-vs-mocap gap live.
 
 ### 4. Retune if needed
 Put the measured noise, rate and latency into `sim/tag_sim.py` (`run()` arguments) and re-check the filter and `KD_XY`.
@@ -152,7 +152,7 @@ Put the measured noise, rate and latency into `sim/tag_sim.py` (`run()` argument
 ```
 .venv/bin/python tag_nav/tag_hold.py
 ```
-Put the drone next to the pad and press `e`, then `t`. It takes off to 0.7 m, sees the tag and switches to HOLD_TAG by itself. Use `up`/`down` to change the height over the tag, `b` to go back to mocap, `g` to go to the camera, `l` to land and space to kill.
+Put the drone next to the pad and press `e`, then `t`. It takes off to 1.0 m, sees the tag and switches to HOLD_TAG by itself. Use `up`/`down` to change the height over the tag, `b` to go back to mocap, `g` to go to the camera, `l` to land and space to kill.
 
 ### 6. Camera only
 ```
@@ -162,7 +162,7 @@ Fly up by hand (`e`, throttle up) until the tag is in view, then press `h`. With
 
 ### 7. Later
 - **Search for the tag:** if the tag isn't in view after take-off, climb to widen the camera's view until it is found. For now the drone takes off next to the pad, so no search is needed.
-- **Landing:** below about 0.4 m the 160 mm tag doesn't fit in view, so the final descent needs a second, smaller tag.
+- **Landing:** below about 0.45 m the 160 mm tag doesn't fit in view, so the final descent needs a second, smaller tag.
 - **On-board control:** port `HoldController` and `TagSource` into the drone firmware at 50 Hz. That removes the laptop and the Bluetooth round trip (about 30–60 ms).
 
 ## Logs (`tag_nav/logs/`)

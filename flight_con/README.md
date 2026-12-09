@@ -76,7 +76,7 @@ The drone never knows where it is in the room. It only knows its own tilt from i
 | Link | Format | Contents |
 |---|---|---|
 | Motive → MQTT → laptop | JSON on topic `rb/<rigid body>` (`rb/drone3_545`, `rb/landing_pad`) | `{"pos": [x, y, z], "rot": [qx, qy, qz, qw]}`. Metres; Motive is **Y-up** (X, Z = floor). Heading 0 = nose along +Z; clockwise = heading negative. |
-| Laptop → drone (BLE, Nordic UART RX) | 8 bytes `[1, roll, pitch, yaw, throttle, button, 0, 6]` | Sticks encoded as bytes (101..154 = 0, ≤100 → −100..0, ≥155 → 0..100). Tilt stick ±100 = ±`MAX_ANGLE` (20°), yaw stick = rate ±`MAX_YAW_RATE` (120°/s), throttle stick 0..100 = 0..`THR_LIMIT` (85 %) motor power. Buttons: 24 ARM, 72 LAND, 136 KILL. |
+| Laptop → drone (BLE, Nordic UART RX) | 8 bytes `[1, roll, pitch, yaw, throttle, button, 0, 6]` | Sticks encoded as bytes (101..154 = 0, ≤100 → −100..0, ≥155 → 0..100). Tilt stick ±100 = ±`MAX_ANGLE` (20°), yaw stick = rate ±`MAX_YAW_RATE` (120°/s), throttle stick 0..100 = 0..`THR_LIMIT` (100 %) motor power. Buttons: 24 ARM, 72 LAND, 136 KILL. |
 | Drone → laptop (BLE, Nordic UART TX) | 18 × big-endian uint16, each value + 32768 | 0–2 roll/pitch/yaw ×100, 3–6 sticks received, 7 battery (10 mV), 8 altitude (unused, 0), 9–12 motor outputs (‰), 13 state (0 DISARMED, 1 ARMED, 2 LANDING), 14 loop Hz, 15–17 gyro rates (°/s ×10) |
 
 ## What each file contributes
@@ -87,7 +87,7 @@ The drone code is identical for hover and for pad tracking. It always does the s
 
 | File | Takes in | Passes on | Role in mocap hover / pad tracking |
 |---|---|---|---|
-| `config.py` | — | every constant to every module | Pins, axis mapping, gains, limits. Hover-relevant: `ANGLE_KP` / `RATE_*` (how hard it fights tilt), `THR_LIMIT` (0.85), `LEVEL_TRIM_ROLL` (+1.0° measured), `VBAT_REF` (battery compensation), `I_ENABLE_THR` (no integrator windup on the floor), failsafe limits |
+| `config.py` | — | every constant to every module | Pins, axis mapping, gains, limits. Hover-relevant: `ANGLE_KP` / `RATE_*` (how hard it fights tilt), `THR_LIMIT` (1.0), `LEVEL_TRIM_ROLL` (+1.0° measured), `VBAT_REF` (battery compensation), `I_ENABLE_THR` (no integrator windup on the floor), failsafe limits |
 | `imu.py` | raw I2C bytes from the QMI8658A (0x6A, bus 1) | `acc` (g) and `gyr` (°/s) **in body axes**, gyro bias removed | The only sensor the drone flies on. Its on-chip ~50 Hz low-pass filter (`IMU_CTRL5`) keeps prop vibration out |
 | `attitude.py` | `acc`, `gyr`, `dt` | `roll`, `pitch`, `yaw` (°) | Complementary filter: the gyro gives fast changes, the accelerometer pulls back to true level. The angles feed the angle loop and the telemetry (the laptop's 20° tilt failsafe) |
 | `radio.py` | BLE writes from the laptop | latest `sticks()` (rol, pit, yaw, thr), queued buttons, `link_age_s()`; sends telemetry | The only way commands get in. The hover/tracking scripts drive the drone entirely through these sticks |

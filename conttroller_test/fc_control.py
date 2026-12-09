@@ -6,7 +6,7 @@ Keyboard control for the flight_con firmware (our own flight controller).
     .venv/bin/python conttroller_test/fc_control.py --max-thr 95 --nudge 15   # gentler steering
 
 With flight_con the throttle stick is ABSOLUTE motor power: stick 0..100 ->
-0..100 % x THR_LIMIT on the drone (0.85). Hover measured around THR 72-80.
+0..100 % x THR_LIMIT on the drone (1.0; was 0.85). With the camera payload hover is around THR 80.
 Below stick ~18 the motors only idle and the stabiliser is off.
 
 Steering: each tap tilts the drone briefly (NUDGE stick = NUDGE/100 x 20 deg,
@@ -36,7 +36,7 @@ from hover import Keys
 
 BTN_ARM, BTN_KILL = BTN_TAKEOFF, BTN_STOP      # flight_con: Y = arm, X = kill
 STATE_NAMES = {0: "DISARMED", 1: "ARMED", 2: "LANDING"}
-THR_STEP = 1           # finer steps near hover (1 = 0.85 % motor power)
+THR_STEP = 1           # finer steps near hover (1 = 1 % motor power)
 NUDGE_S = 0.6           # pulse length; > the ~0.5 s key-repeat delay, so holding a key is smooth
 MAX_ANGLE_DEG = 20.0    # flight_con config.MAX_ANGLE (full stick), for the display only
 STEER = {"w": ("pit", +1), "s": ("pit", -1), "d": ("rol", +1), "a": ("rol", -1)}

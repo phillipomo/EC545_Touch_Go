@@ -52,7 +52,11 @@ GYR_YAW = (2, -1)               # + = turning clockwise from above
 # ---------------------------------------------------------------- loop
 LOOP_HZ = 250                   # IMU read is ~0.74 ms, so 250 Hz (4 ms) leaves headroom
 TELEMETRY_HZ = 20
-COMP_ALPHA = 0.99               # complementary filter: gyro weight (time const ~0.4 s @250 Hz)
+COMP_ALPHA = 0.998              # complementary filter: gyro weight (time const ~2 s @250 Hz).
+# Was 0.99 (~0.4 s). In flight the accelerometer reads thrust+drag, not gravity, so it sees
+# "level" while the drone accelerates; with a 0.4 s trust the estimate leaned into every
+# acceleration and the angle loop tilted further = take-off runaways / slow sway
+# (track_20261209-010448: firmware read 4 deg nose-down while accelerating backward 1.5 m/s^2).
 LEVEL_AT_BOOT = True            # treat the boot surface as level (like the stock firmware)
 
 # ---------------------------------------------------------------- motors

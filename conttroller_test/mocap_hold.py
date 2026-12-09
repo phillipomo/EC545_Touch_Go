@@ -141,7 +141,7 @@ class HoldController:
     """Position/height/heading hold. pos = (x, y_up, z) in m, vel in m/s (Motive axes),
     heading in Motive degrees. Returns flight_con sticks (rol, pit, yaw, thr)."""
 
-    def engage(self, pos, heading, thr):
+    def engage(self, pos, heading, thr, **_):
         self.target = list(pos)
         self.heading0 = heading
         self.hover = thr
@@ -159,7 +159,7 @@ class HoldController:
         self.target[2] += dz
         self.target[1] = clamp(self.target[1] + d_up, MIN_TARGET_HEIGHT, MAX_TARGET_HEIGHT)
 
-    def update(self, pos, vel, heading, dt, max_thr=100):
+    def update(self, pos, vel, heading, dt, max_thr=100, **_):
         ex = self.target[0] - pos[0]
         ez = self.target[2] - pos[2]
         eh = self.target[1] - pos[1]
